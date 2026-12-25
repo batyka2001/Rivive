@@ -130,6 +130,12 @@ fn configured(mode: &str, map: &str, settings: &str) -> Result<(Server, Client, 
     until(&mut c, None, "entry", |c| c.snapshots >= 8)?;
     assert_eq!(c.map_name, map);
     assert!(c.classic7());
+    let (info, _) = rivive::server_info::query7(addr)?;
+    let meta = info.seven.context("native server metadata")?;
+    assert!(!meta.time_score);
+    assert!(meta.skill.is_some());
+    assert_eq!(info.map, map);
+    assert!(info.roster.iter().any(|p| p.name == "Seven"));
     Ok((server, c, key))
 }
 

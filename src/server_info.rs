@@ -9,7 +9,15 @@ use std::{
 use uuid::Uuid;
 
 #[derive(Debug)]
+pub struct ServerInfo7 {
+    pub hostname: String,
+    pub skill: Option<u8>,
+    pub time_score: bool,
+}
+
+#[derive(Debug)]
 pub struct ServerInfo {
+    pub seven: Option<ServerInfo7>,
     pub roster: Vec<Player>,
     pub version: String,
     pub name: String,
@@ -75,6 +83,7 @@ fn parse_response(data: &[u8], token: Option<u32>) -> Result<ServerInfo> {
     let mut players_list = roster(r, extended)?;
     players_list.truncate(usize::from(clients));
     Ok(ServerInfo {
+        seven: None,
         roster: players_list,
         version,
         name,
@@ -131,7 +140,15 @@ fn request() -> (u32, [u8; 15]) {
     (token, request)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LanProtocol {
+    Six,
+    Seven,
+    Both,
+}
+
 pub struct LanServer {
+    pub protocol: LanProtocol,
     pub address: SocketAddr,
     pub info: ServerInfo,
     pub ping: Duration,
@@ -160,19 +177,47 @@ impl Discovery {
             let index = r.string()?.parse::<u8>()?;
             ensure!((1..=64).contains(&index), "invalid fragment");
             self.extra.entry((addr, index)).or_insert(roster(r, true)?);
-        } else if self.entries.len() < 512 {
-            let info = parse(raw, token)?;
-            self.entries.entry(addr).or_insert(LanServer {
-                address: addr,
-                info,
-                ping: elapsed,
-            });
+        } else {
+            self.add(addr, parse(raw, token)?, elapsed, LanProtocol::Six);
         }
         Ok(())
     }
+    fn add(
+        &mut self,
+        address: SocketAddr,
+        mut info: ServerInfo,
+        ping: Duration,
+        protocol: LanProtocol,
+    ) {
+        if let Some(server) = self.entries.get_mut(&address) {
+            if server.protocol != protocol && server.protocol != LanProtocol::Both {
+                // Extended 0.6 replies may include a larger, fragmented roster.
+                if protocol == LanProtocol::Six {
+                    info.seven = server.info.seven.take();
+                    server.info = info;
+                    server.ping = ping;
+                } else {
+                    server.info.seven = info.seven;
+                }
+                server.protocol = LanProtocol::Both;
+            }
+        } else if self.entries.len() < 512 {
+            self.entries.insert(
+                address,
+                LanServer {
+                    address,
+                    info,
+                    ping,
+                    protocol,
+                },
+            );
+        }
+    }
     fn finish(mut self) -> Vec<LanServer> {
         for ((addr, _), list) in self.extra {
-            if let Some(server) = self.entries.get_mut(&addr) {
+            if let Some(server) = self.entries.get_mut(&addr)
+                && server.protocol != LanProtocol::Seven
+            {
                 let info = &mut server.info;
                 let left = usize::from(info.clients).saturating_sub(info.roster.len());
                 info.roster.extend(list.into_iter().take(left));
@@ -181,7 +226,7 @@ impl Discovery {
         self.entries.into_values().collect()
     }
 }
-/// User-initiated DDNet LAN browser. No other destinations or protocols.
+/// User-initiated DDNet and Teeworlds LAN discovery on ports 8303–8310.
 pub fn discover_lan() -> Result<Vec<LanServer>> {
     crate::UdpBinding::default().discover_lan()
 }
@@ -199,22 +244,107 @@ impl crate::UdpBinding {
         })
     }
 }
+/// Shared by the direct query and LAN discovery. A reply is accepted only
+/// after the peer has returned the token for this particular refresh.
+struct Probe7 {
+    local: [u8; 4],
+    challenge: i32,
+}
+impl Probe7 {
+    fn new() -> Self {
+        Self {
+            local: crate::seven::token(),
+            challenge: i32::from_be_bytes(crate::seven::token()) & 0xffffff,
+        }
+    }
+
+    fn hello(&self) -> Vec<u8> {
+        crate::transport::control7(self.local, None)
+    }
+
+    fn request(&self, data: &[u8]) -> Option<Vec<u8>> {
+        if !(12..=1400).contains(&data.len())
+            || data[..3] != [4, 0, 0]
+            || data[3..7] != self.local
+            || data[7] != 5
+            || data[8..12] == [255; 4]
+        {
+            return None;
+        }
+        Some(
+            crate::codec::Message(vec![0x21])
+                .bytes(&data[8..12])
+                .bytes(&self.local)
+                .bytes(b"\xff\xff\xff\xffgie3")
+                .int(self.challenge)
+                .0,
+        )
+    }
+
+    fn response(&self, data: &[u8]) -> Option<ServerInfo> {
+        if !(18..=1400).contains(&data.len())
+            || data[0] != 0x21
+            || data[1..5] != self.local
+            || &data[9..17] != b"\xff\xff\xff\xffinf3"
+        {
+            return None;
+        }
+        let mut r = Reader(&data[17..]);
+        if r.int().ok()? != self.challenge {
+            return None;
+        }
+        crate::seven::info(r).ok()
+    }
+}
+
 fn lan_on(socket: &UdpSocket) -> Result<Vec<LanServer>> {
+    discover_on(socket, 8303..=8310, true)
+}
+
+fn discover_on(
+    socket: &UdpSocket,
+    ports: std::ops::RangeInclusive<u16>,
+    broadcast: bool,
+) -> Result<Vec<LanServer>> {
     use std::net::Ipv4Addr;
-    socket.set_broadcast(true)?;
+    socket.set_broadcast(broadcast)?;
     let (token, bytes) = request();
+    let seven = Probe7::new();
+    let hello = seven.hello();
     let start = Instant::now();
-    for port in 8303..=8310 {
-        let _ = socket.send_to(&bytes, (Ipv4Addr::BROADCAST, port));
-        socket.send_to(&bytes, (Ipv4Addr::LOCALHOST, port))?;
+    for port in ports.clone() {
+        for packet in [&bytes[..], &hello] {
+            if broadcast {
+                let _ = socket.send_to(packet, (Ipv4Addr::BROADCAST, port));
+            }
+            socket.send_to(packet, (Ipv4Addr::LOCALHOST, port))?;
+        }
     }
     let mut results = Discovery::default();
+    let mut pending = std::collections::BTreeMap::new();
     let mut buf = [0; 1401];
     while let Some(left) = Duration::from_millis(850).checked_sub(start.elapsed()) {
         socket.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
         match socket.recv_from(&mut buf) {
-            Ok((n, peer)) if (8303..=8310).contains(&peer.port()) => {
-                let _ = results.receive(peer, &buf[..n], token, start.elapsed());
+            Ok((n, peer)) if ports.contains(&peer.port()) => {
+                let data = &buf[..n];
+                if data.starts_with(&[255; 10]) {
+                    let _ = results.receive(peer, data, token, start.elapsed());
+                } else if let Some(sent) = pending.get(&peer) {
+                    if let Some(info) = seven.response(data) {
+                        results.add(
+                            peer,
+                            info,
+                            Instant::now().saturating_duration_since(*sent),
+                            LanProtocol::Seven,
+                        );
+                    }
+                } else if pending.len() < 512
+                    && let Some(query) = seven.request(data)
+                    && socket.send_to(&query, peer).is_ok()
+                {
+                    pending.insert(peer, Instant::now());
+                }
             }
             Ok(_) => {}
             Err(e)
@@ -238,14 +368,13 @@ pub fn query7(peer: SocketAddr) -> Result<(ServerInfo, Duration)> {
 }
 fn query7_on(socket: &UdpSocket, peer: SocketAddr) -> Result<(ServerInfo, Duration)> {
     socket.set_broadcast(false)?;
-    let local = crate::seven::token();
-    let challenge = i32::from_be_bytes(crate::seven::token()) & 0xffffff;
+    let seven = Probe7::new();
     let mut buf = [0; 1401];
-    let mut request = crate::transport::control7(local, None);
+    let mut request = seven.hello();
     let mut authorized = false;
     for _ in 0..3 {
         socket.send_to(&request, peer)?;
-        let sent = Instant::now();
+        let mut sent = Instant::now();
         while let Some(left) = Duration::from_millis(700).checked_sub(sent.elapsed()) {
             socket.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
             let n = match socket.recv_from(&mut buf) {
@@ -261,38 +390,15 @@ fn query7_on(socket: &UdpSocket, peer: SocketAddr) -> Result<(ServerInfo, Durati
                 }
                 Err(e) => return Err(e.into()),
             };
-            if n > 1400 {
-                continue;
-            }
-            let data = &buf[..n];
-            if !authorized {
-                if n < 12
-                    || data[..3] != [4, 0, 0]
-                    || data[3..7] != local
-                    || data[7] != 5
-                    || data[8..12] == [255; 4]
-                {
-                    continue;
+            if authorized {
+                if let Some(info) = seven.response(&buf[..n]) {
+                    return Ok((info, sent.elapsed()));
                 }
-                request = crate::codec::Message(vec![0x21])
-                    .bytes(&data[8..12])
-                    .bytes(&local)
-                    .bytes(b"\xff\xff\xff\xffgie3")
-                    .int(challenge)
-                    .0;
+            } else if let Some(query) = seven.request(&buf[..n]) {
+                request = query;
+                socket.send_to(&request, peer)?;
+                sent = Instant::now();
                 authorized = true;
-                break;
-            }
-            if n < 18
-                || data[0] != 0x21
-                || data[1..5] != local
-                || &data[9..17] != b"\xff\xff\xff\xffinf3"
-            {
-                continue;
-            }
-            let mut r = Reader(&data[17..]);
-            if r.int().ok() == Some(challenge) {
-                return Ok((crate::seven::info(r)?, sent.elapsed()));
             }
         }
     }
@@ -343,6 +449,93 @@ fn query_on(socket: &UdpSocket, peer: SocketAddr) -> Result<(ServerInfo, Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires DDNET_SERVER, maps7 and loopback UDP"]
+    fn lan_ddnet_protocols_on_one_socket() -> Result<()> {
+        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        for (setting, expected) in [
+            ("sv_sixup 1", LanProtocol::Both),
+            ("sv_sixup 0", LanProtocol::Six),
+        ] {
+            let (_server, peer) = crate::test_server::start_with(&[setting])?;
+            let servers = discover_on(&socket, peer.port()..=peer.port(), false)?;
+            assert_eq!(servers.len(), 1);
+            let s = &servers[0];
+            assert_eq!(s.address, peer);
+            assert_eq!(s.protocol, expected);
+            assert_eq!(s.info.map, "Tutorial");
+            assert!(s.info.max_clients > 64);
+            assert_eq!(s.info.seven.is_some(), expected == LanProtocol::Both);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lan_seven_handshake_and_stale_responses() -> Result<()> {
+        let server = UdpSocket::bind("127.0.0.1:0")?;
+        server.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let port = server.local_addr()?.port();
+        let worker = std::thread::spawn(move || -> Result<()> {
+            let mut buf = [0; 1401];
+            let (n, _) = server.recv_from(&mut buf)?;
+            assert_eq!(n, 15);
+            let (n, peer) = server.recv_from(&mut buf)?;
+            assert_eq!(n, 520);
+            assert_eq!(buf[7], 5);
+            let mut reply = [4, 0, 0, 0, 0, 0, 0, 5, 1, 2, 3, 4];
+            reply[3..7].copy_from_slice(&buf[8..12]);
+            reply[3] ^= 1;
+            server.send_to(&reply, peer)?;
+            reply[3] ^= 1;
+            server.send_to(&reply, peer)?;
+            server.send_to(&reply, peer)?;
+            let (n, from) = server.recv_from(&mut buf)?;
+            assert_eq!(from, peer);
+            assert_eq!(&buf[1..5], &[1, 2, 3, 4]);
+            assert_eq!(&buf[5..9], &reply[3..7]);
+            let challenge = Reader(&buf[17..n]).int()?;
+            for (token, name) in [(challenge ^ 1, "stale"), (challenge, "Arena")] {
+                let info = crate::codec::Message(vec![0x21])
+                    .bytes(&reply[3..7])
+                    .bytes(&reply[8..])
+                    .bytes(b"\xff\xff\xff\xffinf3")
+                    .int(token)
+                    .string("0.7.5")
+                    .string(name)
+                    .string("")
+                    .string("ctf1")
+                    .string("CTF")
+                    .int(0)
+                    .int(0)
+                    .int(1)
+                    .int(8)
+                    .int(1)
+                    .int(8)
+                    .string("Runner")
+                    .string("")
+                    .int(-1)
+                    .int(4)
+                    .int(0);
+                server.send_to(&info.0, peer)?;
+            }
+            server.set_read_timeout(Some(Duration::from_millis(100)))?;
+            assert!(
+                server.recv_from(&mut buf).is_err(),
+                "duplicate info request"
+            );
+            Ok(())
+        });
+        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        let servers = discover_on(&socket, port..=port, false)?;
+        worker.join().unwrap()?;
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].protocol, LanProtocol::Seven);
+        assert_eq!(servers[0].info.name, "Arena");
+        assert_eq!(servers[0].info.roster[0].name, "Runner");
+        Ok(())
+    }
+
     #[test]
     fn reordered_lan_replies_and_duplicate_players() -> Result<()> {
         let mut results = Discovery::default();

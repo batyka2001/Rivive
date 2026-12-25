@@ -98,11 +98,22 @@ pub(crate) fn outgoing(msg: Message) -> Result<Message> {
 pub(crate) fn info(mut r: Reader<'_>) -> Result<ServerInfo> {
     let version = r.string()?.to_owned();
     let name = r.string()?.split_whitespace().collect::<Vec<_>>().join(" ");
-    r.string()?; // hostname
+    let hostname = r.string()?.trim().to_owned();
     let map = r.string()?.to_owned();
     let game_type = r.string()?.to_owned();
-    let password = r.int()? & 1 != 0;
-    r.int()?;
+    ensure!(
+        !name.is_empty()
+            && [&version, &hostname, &map, &game_type]
+                .iter()
+                .all(|text| !text.chars().any(char::is_control)),
+        "invalid server data"
+    );
+    let flags = r.int()?;
+    let password = flags & 1 != 0;
+    let skill = match r.int()? {
+        n @ 0..=2 => Some(n as u8),
+        _ => None,
+    };
     let (players, max_players, clients, max_clients) = (
         r.size(128)? as u8,
         r.size(128)? as u8,
@@ -127,6 +138,11 @@ pub(crate) fn info(mut r: Reader<'_>) -> Result<ServerInfo> {
         });
     }
     Ok(ServerInfo {
+        seven: Some(crate::server_info::ServerInfo7 {
+            hostname,
+            skill,
+            time_score: flags & 2 != 0,
+        }),
         version,
         name,
         map,

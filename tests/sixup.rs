@@ -88,6 +88,9 @@ fn connect_seven() -> Result<()> {
     eprintln!("0.7 info {data:?}, {ms:?}");
     assert_eq!(data.map, "Tutorial");
     assert_eq!(data.roster[0].name, "Rust tee");
+    let meta = data.seven.context("0.7 metadata")?;
+    assert!(meta.time_score);
+    assert_eq!(meta.skill, Some(1));
     assert!(client.vote_options.iter().any(|v| v == "Rivive-test"));
     assert_eq!(client.motd, "Rivive-local");
     let path = server.1.join("sixup.demo");

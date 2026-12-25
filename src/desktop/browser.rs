@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rivive::server_info::{LanServer, Player};
+use rivive::server_info::{LanProtocol, LanServer, Player};
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Ping {
     #[default]
@@ -38,9 +38,15 @@ fn local(server: LanServer) -> Entry {
         address,
         info,
         ping,
+        protocol,
     } = server;
     Entry {
-        sixup: false,
+        sixup: protocol == LanProtocol::Seven,
+        alternate: if protocol == LanProtocol::Both {
+            vec![address]
+        } else {
+            Vec::new()
+        },
         addresses: vec![address],
         direct: false,
         group: Default::default(),
@@ -48,7 +54,18 @@ fn local(server: LanServer) -> Entry {
         address,
         name: info.name,
         version: info.version,
-        score: Score::parse("", &info.game_type),
+        score: if protocol == LanProtocol::Seven
+            && let Some(meta) = &info.seven
+        {
+            if meta.time_score {
+                Score::Time
+            } else {
+                Score::Points
+            }
+        } else {
+            Score::parse("", &info.game_type)
+        },
+        meta: info.seven,
         map: info.map,
         mode_color: ordering::mode_color(&info.game_type),
         mode: info.game_type,
@@ -101,11 +118,14 @@ impl Score {
 pub struct Entry {
     score: Score,
     pub version: String,
+    pub meta: Option<rivive::server_info::ServerInfo7>,
     pub sixup: bool,
     pub ping: Ping,
     pub clients: Vec<Player>,
     pub address: SocketAddr,
     pub addresses: Vec<SocketAddr>,
+    // Never infer that an address advertised for one protocol also serves the other.
+    alternate: Vec<SocketAddr>,
     direct: bool,
     pub group: std::sync::Arc<Tag>,
     pub name: String,
@@ -123,6 +143,28 @@ pub struct Entry {
     search: String,
 }
 impl Entry {
+    pub fn dual(&self) -> bool {
+        !self.alternate.is_empty()
+    }
+    fn all_addresses(&self) -> impl Iterator<Item = &SocketAddr> {
+        self.addresses.iter().chain(&self.alternate)
+    }
+    pub fn starred(&self, favorites: &Favorites) -> bool {
+        self.all_addresses().any(|a| favorites.contains(a))
+    }
+    fn select_protocol(&mut self, seven: bool) {
+        if self.sixup == seven || !self.dual() {
+            return;
+        }
+        std::mem::swap(&mut self.addresses, &mut self.alternate);
+        self.sixup = seven;
+        if !self.addresses.contains(&self.address) {
+            self.address = self.addresses[0];
+            self.ping = Ping::Unknown;
+        } else if matches!(self.ping, Ping::Pending | Ping::Timeout) {
+            self.ping = Ping::Unknown;
+        }
+    }
     pub fn timed(&self) -> bool {
         self.score != Score::Points
     }
@@ -153,9 +195,23 @@ impl Entry {
         });
         self.search = format!(
             "{} {} {} {} {}",
-            self.name, self.map, self.mode, self.country, self.address
+            self.name,
+            self.map,
+            self.mode,
+            self.country,
+            if self.dual() {
+                "tw-0.6 tw-0.7"
+            } else if self.sixup {
+                "tw-0.7"
+            } else {
+                "tw-0.6"
+            }
         )
         .to_lowercase();
+        for address in self.addresses.iter().chain(&self.alternate) {
+            self.search.push(' ');
+            self.search.push_str(&address.to_string());
+        }
         for p in &self.clients {
             if filters::connecting(p) {
                 self.connecting[0] += 1;
@@ -205,9 +261,10 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
                 .collect::<Vec<_>>()
         };
         let mut addresses = addresses_for("tw-0.6+udp://");
+        let mut alternate = addresses_for("tw-0.7+udp://");
         let sixup = addresses.is_empty();
         if sixup {
-            addresses = addresses_for("tw-0.7+udp://");
+            std::mem::swap(&mut addresses, &mut alternate);
         }
         let Some(&address) = addresses.first() else {
             continue;
@@ -249,11 +306,13 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
         entries.push(
             Entry {
                 version: clean(&info["version"]),
+                meta: None,
                 score: Score::parse(
                     info["client_score_kind"].as_str().unwrap_or_default(),
                     &mode,
                 ),
                 sixup,
+                alternate,
                 ping: Ping::Unknown,
                 login: info["requires_login"].as_bool().unwrap_or(false),
                 playing: (
@@ -341,7 +400,7 @@ pub struct Browser {
     pending: Option<ServerList>,
     pub lan: bool,
     latency: latency::Cache,
-    measuring: Option<Receiver<(SocketAddr, Ping)>>,
+    measuring: Option<Receiver<(SocketAddr, bool, Ping)>>,
 }
 impl Browser {
     pub fn reset_filters(&mut self) {
@@ -352,6 +411,19 @@ impl Browser {
         self.category = Filter::All;
         self.filter.clear();
         self.search();
+    }
+    pub fn switch_protocol(&mut self) {
+        let Some(&id) = self.filtered.get(self.selected) else {
+            return;
+        };
+        let entry = &mut self.entries[id];
+        if !entry.dual() {
+            return;
+        }
+        entry.select_protocol(!entry.sixup);
+        self.pages.copied = None;
+        self.restore_ping();
+        self.search_preserving_selection();
     }
     pub fn measure(&mut self) {
         let Some(&id) = self.filtered.get(self.selected) else {
@@ -370,7 +442,7 @@ impl Browser {
             let ping = contact
                 .query_server(address, seven)
                 .map_or(Ping::Timeout, |(_, t)| Ping::Measured(t.as_millis()));
-            let _ = tx.send((address, ping));
+            let _ = tx.send((address, seven, ping));
         });
     }
     pub fn refresh(&mut self) {
@@ -428,31 +500,53 @@ impl Browser {
             self.groups.assign(&mut self.entries);
             self.search_preserving_selection();
         }
-        if let Some((addr, ping)) = self.measuring.as_ref().and_then(|r| r.try_recv().ok()) {
+        if let Some((addr, seven, ping)) = self.measuring.as_ref().and_then(|r| r.try_recv().ok()) {
             self.measuring = None;
-            self.record_ping(addr, ping);
+            if self
+                .entries
+                .iter()
+                .any(|e| e.address == addr && e.sixup == seven)
+            {
+                self.record_ping(addr, ping);
+            }
         }
         if let Some(result) = self.pending.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pending = None;
             match result {
-                Ok((list, master)) => {
+                Ok((mut list, master)) => {
                     if master != 0 {
                         self.pages.master = master;
                     }
                     let old = self
                         .filtered
                         .get(self.selected)
-                        .map(|&id| self.entries[id].address);
+                        .map(|&id| (self.entries[id].address, self.entries[id].sixup));
+                    for entry in &mut list {
+                        let preference = old
+                            .filter(|(addr, _)| entry.all_addresses().any(|a| a == addr))
+                            .or_else(|| self.favorites.preferred(entry));
+                        if let Some((addr, seven)) = preference {
+                            entry.select_protocol(seven);
+                            if entry.addresses.contains(&addr) {
+                                entry.address = addr;
+                            }
+                        }
+                    }
                     self.entries = list;
                     if !self.lan {
                         self.groups.assign(&mut self.entries);
                     }
                     self.restore_ping();
                     self.status.clear();
-                    let selected = old.and_then(|addr| {
+                    let selected = old.and_then(|(addr, seven)| {
                         self.entries
                             .iter()
-                            .position(|e| e.addresses.contains(&addr))
+                            .position(|e| e.sixup == seven && e.addresses.contains(&addr))
+                            .or_else(|| {
+                                self.entries
+                                    .iter()
+                                    .position(|e| e.all_addresses().any(|a| *a == addr))
+                            })
                     });
                     self.restore_selected(selected);
                 }
@@ -479,7 +573,7 @@ impl Browser {
                 .enumerate()
                 .filter(|(_, s)| {
                     if self.favorites_only {
-                        s.addresses.iter().any(|a| self.favorites.contains(a))
+                        s.starred(&self.favorites)
                     } else {
                         !s.direct
                     }
@@ -529,8 +623,7 @@ impl Browser {
     }
     pub fn favorite(&mut self, id: usize) {
         self.cancel_probes();
-        self.favorites
-            .toggle(&self.entries[id].addresses, self.entries[id].sixup);
+        self.favorites.toggle_entry(&self.entries[id]);
         if self.sort == Sort::Favorites && !self.favorites_only {
             self.search_preserving_selection();
         }
@@ -567,6 +660,80 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn dual_list() -> Result<Vec<Entry>> {
+        parse(br#"{"servers":[
+            {"addresses":["tw-0.7+udp://[::1]:8304","tw-0.6+udp://127.0.0.1:8303"],"info":{"name":"Dual"}},
+            {"addresses":["tw-0.7+udp://127.0.0.1:8305"],"info":{"name":"Seven"}},
+            {"addresses":["tw-0.6+udp://127.0.0.1:8306"],"info":{"name":"Six"}}
+        ]}"#)
+    }
+    fn refresh_dual_list(browser: &mut Browser) -> Result<()> {
+        let (tx, rx) = mpsc::channel();
+        browser.pending = Some(rx);
+        tx.send(Ok((dual_list()?, 1))).unwrap();
+        browser.poll();
+        Ok(())
+    }
+    #[test]
+    fn protocol_switch_routes_search_copy_refresh_and_favorites() -> Result<()> {
+        let mut b = Browser {
+            filter: "tw-0.7".into(),
+            ..Default::default()
+        };
+        refresh_dual_list(&mut b)?;
+        assert_eq!(b.filtered.len(), 2);
+        b.filter = "[::1]:8304".into();
+        b.search();
+        assert_eq!(b.filtered, [0]);
+        assert_eq!(b.entries[0].endpoint(), "127.0.0.1:8303");
+        b.switch_protocol();
+        let url = "tw-0.7+udp://[::1]:8304";
+        assert_eq!(b.entries[0].endpoint(), url);
+        refresh_dual_list(&mut b)?;
+        assert_eq!(b.entries[0].endpoint(), url);
+        b.favorite(0);
+        let mut data = serde_json::json!({});
+        b.favorites.save(&mut data);
+        assert_eq!(data["favorites"], serde_json::json!([url]));
+        let mut restored = Browser {
+            favorites_only: true,
+            ..Default::default()
+        };
+        restored.favorites.load(&data);
+        refresh_dual_list(&mut restored)?;
+        assert_eq!(restored.filtered, [0]);
+        assert_eq!(restored.entries[0].endpoint(), url);
+        restored.switch_protocol();
+        assert_eq!(restored.filtered, [0]);
+        assert_eq!(restored.entries[0].endpoint(), "127.0.0.1:8303");
+        restored.favorite(0);
+        assert!(restored.filtered.is_empty());
+        for (i, url) in [(1, "tw-0.7+udp://127.0.0.1:8305"), (2, "127.0.0.1:8306")] {
+            assert!(!b.entries[i].dual());
+            b.entries[i].select_protocol(i == 2);
+            assert_eq!(b.entries[i].endpoint(), url);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stale_timeout_cannot_replace_the_new_protocol_ping() -> Result<()> {
+        let mut b = Browser {
+            entries: parse(br#"{"servers":[{"addresses":["tw-0.6+udp://127.0.0.1:8303","tw-0.7+udp://127.0.0.1:8303"],"info":{"name":"Both"}}]}"#)?,
+            ..Default::default()
+        };
+        b.search();
+        let (tx, rx) = mpsc::channel();
+        b.measuring = Some(rx);
+        b.entries[0].ping = Ping::Pending;
+        b.switch_protocol();
+        tx.send((b.entries[0].address, false, Ping::Timeout))
+            .unwrap();
+        b.poll();
+        assert!(!matches!(b.entries[0].ping, Ping::Pending | Ping::Timeout));
+        assert_eq!(b.entries[0].endpoint(), "tw-0.7+udp://127.0.0.1:8303");
+        Ok(())
+    }
     #[test]
     fn time_scores_precede_unfinished_players_and_spectators() -> Result<()> {
         let list=parse(br#"{"servers":[{"addresses":["tw-0.6+udp://127.0.0.1:8303"],"info":{"name":"Room","client_score_kind":"time","clients":[{"name":"D","score":0,"is_player":false},{"name":"C","score":-9999},{"name":"B","score":123},{"name":"A","score":61}]}}]}"#)?;
@@ -607,6 +774,7 @@ mod tests {
         let (info, ping) = rivive::server_info::query(address)?;
         let mut b = Browser {
             entries: vec![local(LanServer {
+                protocol: LanProtocol::Six,
                 info,
                 address,
                 ping,

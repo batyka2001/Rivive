@@ -13,7 +13,7 @@ struct Favorite {
 #[derive(Default)]
 pub struct Favorites {
     saved: Vec<Favorite>,
-    index: BTreeSet<SocketAddr>,
+    index: BTreeMap<SocketAddr, bool>,
     pending: Option<Favorite>,
 }
 
@@ -38,7 +38,21 @@ fn address(s: &str) -> Result<SocketAddr> {
 
 impl Favorites {
     pub fn contains(&self, a: &SocketAddr) -> bool {
-        self.index.contains(a)
+        self.index.contains_key(a)
+    }
+    pub(super) fn preferred(&self, entry: &Entry) -> Option<(SocketAddr, bool)> {
+        entry
+            .all_addresses()
+            .find_map(|a| self.index.get(a).map(|&seven| (*a, seven)))
+    }
+    pub(super) fn toggle_entry(&mut self, entry: &Entry) {
+        if entry.starred(self) {
+            for addr in entry.all_addresses() {
+                self.remove(addr);
+            }
+        } else {
+            self.toggle(&entry.addresses, entry.sixup);
+        }
     }
     fn insert(&mut self, entry: Favorite) -> Result<()> {
         ensure!(
@@ -54,7 +68,7 @@ impl Favorites {
             old.peers.retain(|ip, _| !entry.peers.contains_key(ip));
         }
         self.saved.retain(|e| !e.peers.is_empty());
-        self.index.extend(entry.peers.keys().copied());
+        self.index.extend(&entry.peers);
         self.saved.push(entry);
         Ok(())
     }
@@ -185,7 +199,7 @@ impl Favorites {
     fn missing(&self, entries: &[Entry]) -> Vec<Favorite> {
         let recorded = entries
             .iter()
-            .flat_map(|e| e.addresses.iter().copied())
+            .flat_map(|e| e.all_addresses().copied())
             .collect::<BTreeSet<_>>();
         self.saved
             .iter()
@@ -237,6 +251,11 @@ impl Browser {
                             (
                                 seven,
                                 LanServer {
+                                    protocol: if seven {
+                                        LanProtocol::Seven
+                                    } else {
+                                        LanProtocol::Six
+                                    },
                                     address: peer,
                                     info,
                                     ping,
@@ -270,12 +289,11 @@ impl Browser {
                     if self
                         .entries
                         .iter()
-                        .any(|e| e.addresses.contains(&server.address))
+                        .any(|e| e.all_addresses().any(|a| *a == server.address))
                     {
                         continue;
                     }
                     let mut entry = local(server);
-                    entry.sixup = seven;
                     entry.country.clear();
                     entry.direct = true;
                     self.groups.assign(std::slice::from_mut(&mut entry));

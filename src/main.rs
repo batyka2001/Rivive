@@ -219,6 +219,15 @@ fn main() -> Result<()> {
             info.password,
             ping.as_millis()
         );
+        if let Some(meta) = info.seven {
+            println!(
+                "hostname={:?} skill={} score={}",
+                meta.hostname,
+                meta.skill
+                    .map_or_else(|| "unknown".into(), |n| n.to_string()),
+                if meta.time_score { "time" } else { "points" }
+            );
+        }
         return Ok(());
     }
     #[cfg(feature = "desktop")]

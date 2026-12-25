@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "rivive"
-version = "0.10.47"
+version = "0.10.48"
 dependencies = [
  "ab_glyph",
  "anyhow",

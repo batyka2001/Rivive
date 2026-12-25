@@ -148,7 +148,7 @@ impl Filters {
                 || (self.br_filter_empty && self.count(s) == 0)
                 || (self.br_filter_pw && s.locked)
                 || (self.br_filter_login && s.login)
-                || (!addr.is_empty() && !s.addresses.iter().any(|a| a.to_string().contains(&addr)))
+                || (!addr.is_empty() && !s.all_addresses().any(|a| a.to_string().contains(&addr)))
                 || (self.br_filter_country
                     && !s
                         .clients
@@ -294,9 +294,11 @@ mod tests {
     #[test]
     fn lan_counts_with_incomplete_roster() {
         let s = local(LanServer {
+            protocol: rivive::server_info::LanProtocol::Six,
             address: "127.0.0.1:8303".parse().unwrap(),
             ping: Default::default(),
             info: ServerInfo {
+                seven: None,
                 roster: vec![],
                 version: "".into(),
                 name: "Race".into(),

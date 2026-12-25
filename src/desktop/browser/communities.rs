@@ -246,12 +246,12 @@ impl Groups {
     pub fn assign(&self, entries: &mut [Entry]) {
         let none = Arc::new(Tag::default());
         for e in entries {
-            e.group = e
-                .addresses
-                .iter()
+            let group = e
+                .all_addresses()
                 .find_map(|ip| self.directory.servers.get(ip))
                 .unwrap_or(&none)
                 .clone();
+            e.group = group;
         }
     }
     pub fn reset(&mut self) {

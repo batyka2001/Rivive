@@ -1006,8 +1006,8 @@ impl Client {
                     }
                     let messages = if let Some(session) = &mut self.sixup {
                         if data.first() == Some(&9) {
-                            if vital {
-                                self.server_info = Some(crate::seven::info(Reader(&data[1..]))?);
+                            if vital && let Ok(info) = crate::seven::info(Reader(&data[1..])) {
+                                self.server_info = Some(info);
                             }
                             continue;
                         }

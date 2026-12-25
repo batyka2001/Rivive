@@ -194,12 +194,7 @@ impl Browser {
         } else {
             Vec::new()
         };
-        let starred = |i: usize| {
-            entries[i]
-                .addresses
-                .iter()
-                .any(|a| self.favorites.contains(a))
-        };
+        let starred = |i: usize| entries[i].starred(&self.favorites);
         self.filtered.sort_by(|&i, &j| {
             let (a, b) = (&entries[i], &entries[j]);
             let order = match self.sort {

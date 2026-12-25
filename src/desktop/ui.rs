@@ -997,7 +997,7 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         if active {
             canvas.draw_rectangle(62., y, 3., 31., MINT);
         }
-        let starred = s.addresses.iter().any(|a| b.favorites.contains(a));
+        let starred = s.starred(&b.favorites);
         center(
             canvas,
             if starred { "★" } else { "☆" },
@@ -1133,6 +1133,25 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         b.tool(1);
         return;
     }
+    let dual = b
+        .filtered
+        .get(b.selected)
+        .is_some_and(|&id| b.entries[id].dual());
+    if dual {
+        let seven = b.entries[b.filtered[b.selected]].sixup;
+        if button(
+            &app.keys,
+            canvas,
+            Rect::new(367., 610., 120., 40.),
+            if seven { "0.7  Ctrl+P" } else { "0.6  Ctrl+P" },
+            mouse,
+            seven,
+        ) || app.keys.ctrl_pressed(KeyCode::KeyP)
+        {
+            b.switch_protocol();
+        }
+    }
+    let status_width = if dual { 290. } else { 424. };
     if let Some((_, map, ok)) = b
         .pages
         .copied
@@ -1145,14 +1164,28 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         } else {
             tr("Server address copied", "Адрес сервера скопирован")
         };
-        text(canvas, message, 68., 638., 17, MINT);
+        text(
+            canvas,
+            &fit(canvas, message, status_width, 17),
+            68.,
+            638.,
+            17,
+            MINT,
+        );
     } else if !b.status.is_empty() {
         let status = if b.status == "Loading servers…" {
             tr("Loading servers…", "Загрузка списка…")
         } else {
             &b.status
         };
-        text(canvas, &fit(canvas, status, 424., 16), 68., 638., 16, MUTED);
+        text(
+            canvas,
+            &fit(canvas, status, status_width, 16),
+            68.,
+            638.,
+            16,
+            MUTED,
+        );
     } else if b.lan && b.entries.is_empty() {
         text(
             canvas,
@@ -1173,7 +1206,7 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             let description = format!("{}    ·    {}    ·    {}", t.name, t.region, t.kind);
             text(
                 canvas,
-                &fit(canvas, &description, 424., 15),
+                &fit(canvas, &description, status_width, 15),
                 68.,
                 658.,
                 15,
@@ -1197,7 +1230,7 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
         let endpoint = fit(
             canvas,
             &server.endpoint(),
-            (424. - canvas.width(&timing, 17)).max(90.),
+            (status_width - canvas.width(&timing, 17)).max(90.),
             17,
         );
         text(canvas, &endpoint, 68., 638., 17, MUTED);
@@ -1211,10 +1244,15 @@ fn browser(renderer: &Renderer, app: &mut App, mouse: Vec2) {
             app.hud.browser_ping(server.ping),
         );
         let end = x + canvas.width(&timing, 17);
-        if end < 458. {
+        if end < 68. + status_width - 34. {
             text(
                 canvas,
-                &fit(canvas, &format!("    ·    {status}"), 492. - end, 17),
+                &fit(
+                    canvas,
+                    &format!("    ·    {status}"),
+                    68. + status_width - end,
+                    17,
+                ),
                 end,
                 638.,
                 17,
@@ -1267,6 +1305,12 @@ fn server_details(
     let server = &b.entries[id];
     let capacity = server.capacity;
     let count = server.clients.len();
+    let skill = match server.meta.as_ref().and_then(|m| m.skill) {
+        Some(0) => tr("Casual", "Лёгкий"),
+        Some(1) => tr("Normal", "Обычный"),
+        Some(2) => tr("Competitive", "Соревновательный"),
+        _ => "",
+    };
     let mut first = b.details.unwrap_or(0);
     const ROWS: usize = 13;
     let delta = if keys.pressed(KeyCode::PageUp) {
@@ -1300,8 +1344,13 @@ fn server_details(
         &fit(
             canvas,
             &format!(
-                "{}   ·   {}   ·   {}   ·   {count}/{capacity}   {}",
-                server.address, server.map, server.mode, server.version
+                "{}   ·   {}   ·   {}   ·   {}/{capacity}   {}   {}",
+                server.endpoint(),
+                server.map,
+                server.mode,
+                server.players,
+                skill,
+                server.version
             ),
             730.,
             17,

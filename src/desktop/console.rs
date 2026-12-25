@@ -1384,7 +1384,22 @@ impl App {
                     "{}    ·    {}    ·    {}    ·    {}    ·    {} slots",
                     info.name, info.game_type, info.version, info.map, info.max_clients
                 );
+                let details = info.seven.as_ref().map(|m| {
+                    format!(
+                        "0.7    host {}    skill {}    score {}",
+                        if m.hostname.is_empty() {
+                            "—"
+                        } else {
+                            &m.hostname
+                        },
+                        m.skill.map_or_else(|| "—".into(), |n| n.to_string()),
+                        if m.time_score { "time" } else { "points" }
+                    )
+                });
                 self.console.print(line);
+                if let Some(details) = details {
+                    self.console.print(details);
+                }
                 let description = self.active_client().map_description.clone();
                 for line in description.lines() {
                     self.console.print(line);
