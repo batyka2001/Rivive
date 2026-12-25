@@ -535,3 +535,38 @@ pub(crate) fn verify_map(data: &[u8], crc: u32, sha: Option<[u8; 32]>) -> Result
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Client, Config};
+
+    #[test]
+    fn native_checkpoint_survives_playback_and_seeking() -> Result<()> {
+        let mut source = Demo::open(Path::new("tests/fixtures/ddnet7_81a2cb137.demo"))?;
+        let map = std::fs::read("tests/fixtures/Tutorial.map")?;
+        let path = std::env::temp_dir().join(format!("rivive-{}.demo", uuid::Uuid::new_v4()));
+        let initial = source.next_raw()?.unwrap().snapshot;
+        let mut rec = Recorder::create_as(&path, "Tutorial", &map, &initial, false, true)?;
+        for i in 0..10 {
+            rec.snapshot(&source.next_raw()?.unwrap().snapshot)?;
+            if i == 3 {
+                rec.message(&Message::game(36).int(-747).0)?;
+            }
+        }
+        rec.finish()?;
+        drop(rec);
+        let client = Client::open_demo(&path, Config::default());
+        let _ = std::fs::remove_file(&path);
+        let mut c = client?;
+        for _ in 0..2 {
+            assert!(c.race.split.is_none());
+            while c.race.split.is_none() && c.step_demo()? {}
+            let split = c.race.split.as_ref().context("missing checkpoint")?;
+            assert_eq!(split.time, None);
+            assert_eq!(split.difference, -747);
+            c.seek_demo(0.)?;
+        }
+        Ok(())
+    }
+}

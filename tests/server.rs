@@ -786,7 +786,7 @@ fn race_on_rust_map_and_automatic_ghost() -> Result<()> {
             let mut replay = Client::open_demo(&best, Config::default())?;
             replay.seek_demo(999.)?;
             assert_eq!(
-                replay.race.split.as_ref().map(|v| v.time),
+                replay.race.split.as_ref().and_then(|v| v.time),
                 Some(i64::from(ghost.time_ms))
             );
             return Ok(());

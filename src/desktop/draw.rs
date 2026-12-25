@@ -84,6 +84,29 @@ pub(super) fn race_time(ms: i64, precise: bool) -> String {
     }
     time
 }
+fn visible_split(c: &Client, show_diff: bool) -> Option<&rivive::Split> {
+    c.race.split.as_ref().filter(|split| {
+        (show_diff || split.time.is_some())
+            && c.game_now()
+                .saturating_duration_since(split.received)
+                .as_secs()
+                < 6
+    })
+}
+fn split_text(label: &str, split: &rivive::Split, show_diff: bool) -> String {
+    let mut msg = label.to_owned();
+    if let Some(time) = split.time {
+        msg.push_str(&format!("   {}", race_time(time, true)));
+    }
+    if show_diff {
+        let precision = if split.time.is_some() { 2 } else { 3 };
+        msg.push_str(&format!(
+            "   {:+.precision$}",
+            split.difference as f64 / 1000.
+        ));
+    }
+    msg
+}
 fn ping_label(reported: Option<i32>, rtt: Option<Duration>) -> String {
     match (reported, rtt) {
         (Some(n), _) if n > 0 => format!("{n} ms"),
@@ -1136,21 +1159,14 @@ impl Renderer {
         }
         canvas.screen_layout();
         let w = canvas.size.x;
-        if let Some(split) = &c.race.split
-            && c.game_now()
-                .saturating_duration_since(split.received)
-                .as_secs()
-                < 6
-        {
+        let show_diff = opt.cl_showhud_time_cp_diff != 0;
+        if let Some(split) = visible_split(c, show_diff) {
             let label = if split.finish {
                 tr("Finish", "Финиш")
             } else {
                 tr("Checkpoint", "Отсечка")
             };
-            let mut msg = format!("{label}   {}", race_time(split.time, true));
-            if opt.cl_showhud_time_cp_diff != 0 {
-                msg.push_str(&format!("   {:+.2}", split.difference as f64 / 1000.));
-            }
+            let msg = split_text(label, split, show_diff);
             let width = canvas.width(&msg, 20);
             let y = self.event_top(app, c) + Self::broadcast_height(app, c) + 21.;
             canvas.outlined(
@@ -1391,10 +1407,7 @@ impl Renderer {
         if let Some(label) = notice {
             let label = fit(canvas, label, w - 48., 18);
             let width = canvas.width(&label, 18) + 30.;
-            let split =
-                c.race.split.as_ref().is_some_and(|v| {
-                    c.game_now().saturating_duration_since(v.received).as_secs() < 6
-                });
+            let split = visible_split(c, app.hud.cl_showhud_time_cp_diff != 0).is_some();
             let top = self.below_status(app).max(
                 self.event_top(app, c)
                     + Self::broadcast_height(app, c)
@@ -1471,6 +1484,22 @@ impl Renderer {
 #[cfg(test)]
 mod hud_tests {
     use super::*;
+    #[test]
+    fn checkpoint_hud_keeps_milliseconds_without_making_up_a_time() {
+        let mut split = rivive::Split {
+            time: None,
+            difference: -747,
+            finish: false,
+            received: Instant::now(),
+        };
+        assert_eq!(split_text("CP", &split, true), "CP   -0.747");
+        split.difference = 1;
+        assert_eq!(split_text("CP", &split, true), "CP   +0.001");
+        split.time = Some(42010);
+        split.difference = 540;
+        assert_eq!(split_text("CP", &split, true), "CP   00:42.01   +0.54");
+        assert_eq!(split_text("CP", &split, false), "CP   00:42.01");
+    }
     #[test]
     fn prefer_scoreboard_latency_and_fall_back_to_rtt() {
         let rtt = Some(Duration::from_millis(187));

@@ -1515,6 +1515,21 @@ impl Client {
                     self.tuning = Tuning::parse(r)?;
                     self.prediction.take();
                 }
+                crate::seven::CHECKPOINT
+                    if vital
+                        && (self.sixup.is_some()
+                            || self
+                                .playback
+                                .as_ref()
+                                .is_some_and(|p| p.demo.net_version.starts_with("0.7"))) =>
+                {
+                    self.race.split = Some(Split {
+                        time: None,
+                        difference: i64::from(r.int()?),
+                        finish: false,
+                        received: self.event_time(),
+                    });
+                }
                 0 | 1 | 4 | 11..=14 | 27 | 28 | 30 if vital => self.game_event(id, r)?,
                 8 if vital && self.state == State::Entering => {
                     self.state = State::AwaitingSnapshot;

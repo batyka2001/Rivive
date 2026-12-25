@@ -480,7 +480,7 @@ impl Client {
         } else if let Some(rec) = &mut self.recorder
             && !rec.seven
         {
-            let result = rec.message(data);
+            let result = crate::seven::legacy_demo_message(data).and_then(|msg| rec.message(&msg));
             self.record_result(result);
         }
     }

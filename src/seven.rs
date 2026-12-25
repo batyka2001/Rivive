@@ -12,6 +12,21 @@ mod demo;
 mod events;
 pub use events::ServerSettings7;
 pub(crate) mod skins;
+
+pub(crate) const CHECKPOINT: i32 = 36;
+
+/// Only the explicit 0.6 recording path needs DDNet's placeholder time
+/// and centisecond resolution (sixup_translate_game.cpp).
+pub(crate) fn legacy_demo_message(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
+    let mut r = Reader(data);
+    if r.int()? == CHECKPOINT << 1 {
+        let diff_ms = r.int()?;
+        Ok(Message::game(27).int(1).int(diff_ms / 10).int(0).0.into())
+    } else {
+        Ok(data.into())
+    }
+}
+
 pub(crate) fn token() -> [u8; 4] {
     let mut t = [0; 4];
     t.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..4]);
@@ -189,6 +204,16 @@ impl Session {
     ) -> Result<[Option<Message>; 2]> {
         let mut r = Reader(data);
         let h = r.int()?;
+        if h == CHECKPOINT << 1 {
+            // Sv_Checkpoint carries only a signed millisecond difference.
+            // Keep it intact for both the live HUD and native demo playback.
+            let checkpoint = if vital {
+                r.int().ok().map(|diff| Message::game(CHECKPOINT).int(diff))
+            } else {
+                None
+            };
+            return Ok([checkpoint, None]);
+        }
         if h == 15 << 1 {
             return Ok(if vital {
                 self.vote_message(r).unwrap_or_default()
@@ -354,7 +379,6 @@ impl Session {
                 }
                 return Ok(None);
             }
-            36 => Message::game(27).int(1).int(r.int()? / 10).int(0),
             37 | 38 => {
                 let uuid = if id == 37 {
                     crate::client::COMMAND
@@ -652,8 +676,11 @@ mod tests {
         );
         assert_eq!(outgoing(Message::game(26))?.0, Message::game(29).0);
         let cp = Message::game(36).int(-747);
+        assert_eq!(session.packet(&cp.0, true)?[0].take().unwrap().0, cp.0);
+        assert!(session.packet(&cp.0, false)?[0].is_none());
+        assert!(session.packet(&Message::game(36).0, true)?[0].is_none());
         assert_eq!(
-            session.packet(&cp.0, true)?[0].take().unwrap().0,
+            legacy_demo_message(&cp.0)?.as_ref(),
             Message::game(27).int(1).int(-74).int(0).0
         );
         let old = Message::game(35).int(7).int(1200).int(-11).int(1);

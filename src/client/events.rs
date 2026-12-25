@@ -15,7 +15,8 @@ const YOUR_VOTE: Uuid = uuid!("bfd7f0fc-16d5-3e10-8015-a78380f13870");
 
 #[derive(Debug)]
 pub struct Split {
-    pub time: i64,
+    /// Elapsed milliseconds, absent on a native 0.7 checkpoint.
+    pub time: Option<i64>,
     pub difference: i64,
     pub finish: bool,
     pub received: Instant,
@@ -278,7 +279,7 @@ impl Client {
                 let (time, difference, finish) = (r.int()?, r.int()?, r.int()?);
                 if time >= 0 && matches!(finish, 0 | 1) {
                     self.race.split = Some(Split {
-                        time: i64::from(time) * 10,
+                        time: Some(i64::from(time) * 10),
                         difference: i64::from(difference) * 10,
                         finish: finish == 1,
                         received: self.event_time(),
@@ -320,7 +321,7 @@ impl Client {
                             self.race.personal_best = Some(time);
                         }
                         self.race.split = Some(Split {
-                            time,
+                            time: Some(time),
                             difference,
                             finish: true,
                             received: self.event_time(),
@@ -496,6 +497,37 @@ mod tests {
     }
 
     #[test]
+    fn native_checkpoint_uses_signed_milliseconds_only_on_seven() -> Result<()> {
+        for seven in [false, true] {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+            let mut c = Client::connect(
+                socket.local_addr()?,
+                Config {
+                    sixup: seven,
+                    ..Default::default()
+                },
+            )?;
+            for (seq, delta) in [(1, -747), (2, 0), (3, 5)] {
+                c.net
+                    .0
+                    .as_mut()
+                    .unwrap()
+                    .loopback_messages(&socket, &[(Some(seq), Message::game(36).int(delta))])?;
+                c.update(&Input::default())?;
+                if seven {
+                    let split = c.race.split.as_ref().unwrap();
+                    assert_eq!(split.time, None);
+                    assert_eq!(split.difference, i64::from(delta));
+                    assert!(!split.finish);
+                } else {
+                    assert!(c.race.split.is_none());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn extended_and_legacy_events() -> Result<()> {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
         let mut c = Client::connect(socket.local_addr()?, Config::default())?;
@@ -512,6 +544,7 @@ mod tests {
         assert_eq!(c.race.personal_best, Some(53000));
         c.message(true, Reader(&Message::game(27).int(312).int(-52).int(0).0))?;
         assert_eq!(c.race.split.as_ref().unwrap().difference, -520);
+        assert_eq!(c.race.split.as_ref().unwrap().time, Some(3120));
         c.message(
             true,
             Reader(&extended(FINISH).int(1).int(41987).int(-100).int(1).int(1).0),
