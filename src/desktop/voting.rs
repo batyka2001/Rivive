@@ -61,6 +61,49 @@ enum Choice {
     Vote(bool),
     Call(usize),
 }
+
+fn vote_restriction(
+    kick_enabled: bool,
+    spec_enabled: bool,
+    kick_min_unmet: Option<usize>,
+    mode: Option<PlayerVote>,
+    ru: bool,
+) -> Option<String> {
+    let tr = language(ru);
+    let kind = mode?;
+    let enabled = match kind {
+        PlayerVote::Kick => kick_enabled,
+        PlayerVote::Spectate => spec_enabled,
+    };
+    if !enabled {
+        Some(
+            tr(
+                "Vote disabled by the server",
+                "Сервер отключил это голосование",
+            )
+            .to_owned(),
+        )
+    } else if kind == PlayerVote::Kick
+        && let Some(min) = kick_min_unmet
+    {
+        Some(format!(
+            "{} {min}",
+            tr("Minimum number of players", "Минимум игроков")
+        ))
+    } else {
+        None
+    }
+}
+
+fn mode_restriction(client: &Client, mode: Option<PlayerVote>, ru: bool) -> Option<String> {
+    vote_restriction(
+        client.player_vote_enabled(PlayerVote::Kick),
+        client.player_vote_enabled(PlayerVote::Spectate),
+        client.kick_minimum_unmet(),
+        mode,
+        ru,
+    )
+}
 impl App {
     pub fn voting_input(&mut self) {
         if !self.keys.vote_open
@@ -274,26 +317,7 @@ impl Panel {
             }
             return None;
         }
-        let mut restriction = None;
-        if let Some(kind) = self.mode {
-            if !client.player_vote_enabled(kind) {
-                restriction = Some(
-                    tr(
-                        "Vote disabled by the server",
-                        "Сервер отключил это голосование",
-                    )
-                    .to_owned(),
-                );
-            } else if kind == PlayerVote::Kick
-                && let Some(min) = client.kick_minimum_unmet()
-            {
-                restriction = Some(format!(
-                    "{} {min}",
-                    tr("Minimum number of players", "Минимум игроков")
-                ));
-            }
-        }
-        if restriction.is_some() {
+        if mode_restriction(client, self.mode, ru).is_some() {
             self.pending = None;
         }
         if let Some(proposal) = &self.pending {
@@ -401,7 +425,6 @@ impl Panel {
                 && mode != self.mode
             {
                 self.mode = mode;
-                restriction = None;
                 self.filter.clear();
                 self.reason.clear();
                 self.reason_focus = false;
@@ -411,7 +434,7 @@ impl Panel {
                 self.offset = 0;
             }
         }
-        if let Some(reason) = restriction {
+        if let Some(reason) = mode_restriction(client, self.mode, ru) {
             center(c, &reason, 512., 357., 21, MUTED);
             return None;
         }
@@ -590,5 +613,141 @@ impl Panel {
             MUTED,
         );
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vote_restrictions_cover_enable_disable_and_kick_minimum() {
+        use PlayerVote::{Kick, Spectate};
+        assert_eq!(vote_restriction(false, false, Some(3), None, false), None);
+        assert_eq!(
+            vote_restriction(false, true, Some(3), Some(Kick), false).as_deref(),
+            Some("Vote disabled by the server")
+        );
+        assert_eq!(
+            vote_restriction(true, false, None, Some(Spectate), false).as_deref(),
+            Some("Vote disabled by the server")
+        );
+        assert_eq!(
+            vote_restriction(true, true, Some(3), Some(Kick), false).as_deref(),
+            Some("Minimum number of players 3")
+        );
+        assert_eq!(
+            vote_restriction(true, true, Some(3), Some(Spectate), false),
+            None
+        );
+        assert_eq!(
+            vote_restriction(true, true, None, Some(Kick), false),
+            None
+        );
+        assert_eq!(
+            vote_restriction(true, true, Some(4), Some(Kick), true).as_deref(),
+            Some("Минимум игроков 4")
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "requires DDNET_SERVER, maps7, Linux FIFO and loopback UDP"]
+    fn voting_restrictions_follow_cl_dummy_on_seven_server() -> Result<()> {
+        use PlayerVote::{Kick, Spectate};
+        let (server, addr) = crate::test_server::start_with(&[
+            "sv_sixup 1",
+            "sv_vote_kick 0",
+            "sv_vote_spectate 0",
+            "sv_vote_kick_min 3",
+        ])?;
+        let mut a = App::new(
+            vec2(1280., 800.),
+            Config {
+                cache: None,
+                https: false,
+                ..Config::default()
+            },
+            None,
+            true,
+        );
+        a.keys.focused = true;
+        a.command(&format!("connect tw-0.7+udp://{addr}"))?;
+        let view = View::new(Vec2::ZERO, 1., a.keys.size);
+        let until = |a: &mut App, label: &str, done: &dyn Fn(&App) -> bool| -> Result<()> {
+            let start = Instant::now();
+            while !done(a) {
+                anyhow::ensure!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "timeout waiting for {label}"
+                );
+                a.update_players(view)?;
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            Ok(())
+        };
+        until(&mut a, "main online", &|a| {
+            a.client
+                .as_ref()
+                .is_some_and(|c| c.state() == State::Online)
+        })?;
+        a.command("dummy_connect")?;
+        until(&mut a, "dummy online", &|a| {
+            let main_ready = a
+                .client
+                .as_ref()
+                .is_some_and(|c| c.state() == State::Online && !c.vote_players().is_empty());
+            let dummy_ready = a.dummy.as_ref().is_some_and(|d| {
+                d.client.state() == State::Online && !d.client.vote_players().is_empty()
+            });
+            main_ready && dummy_ready
+        })?;
+
+        for cmd in ["cl_dummy 0", "cl_dummy 1"] {
+            a.command(cmd)?;
+            let active = a.active_client();
+            assert_eq!(mode_restriction(active, None, false), None);
+            assert_eq!(
+                mode_restriction(active, Some(Kick), false).as_deref(),
+                Some("Vote disabled by the server")
+            );
+            assert_eq!(
+                mode_restriction(active, Some(Spectate), false).as_deref(),
+                Some("Vote disabled by the server")
+            );
+        }
+
+        std::fs::write(
+            server.1.join("test.fifo"),
+            "sv_vote_kick 1\nsv_vote_spectate 1\n",
+        )?;
+        until(&mut a, "votes enabled", &|a| {
+            [a.client.as_ref().unwrap(), &a.dummy.as_ref().unwrap().client]
+                .into_iter()
+                .all(|c| c.player_vote_enabled(Kick) && c.player_vote_enabled(Spectate))
+        })?;
+        for cmd in ["cl_dummy 0", "cl_dummy 1"] {
+            a.command(cmd)?;
+            let active = a.active_client();
+            assert_eq!(
+                mode_restriction(active, Some(Kick), false).as_deref(),
+                Some("Minimum number of players 3")
+            );
+            assert_eq!(mode_restriction(active, Some(Spectate), false), None);
+        }
+
+        std::fs::write(server.1.join("test.fifo"), "sv_vote_kick_min 0\n")?;
+        until(&mut a, "kick min cleared", &|a| {
+            [a.client.as_ref().unwrap(), &a.dummy.as_ref().unwrap().client]
+                .into_iter()
+                .all(|c| c.server_settings7().is_some_and(|s| s.kick_min == 0))
+        })?;
+        for cmd in ["cl_dummy 0", "cl_dummy 1"] {
+            a.command(cmd)?;
+            assert_eq!(mode_restriction(a.active_client(), Some(Kick), false), None);
+        }
+
+        a.disconnect();
+        Ok(())
     }
 }

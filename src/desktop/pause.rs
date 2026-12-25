@@ -48,6 +48,53 @@ pub(super) enum PlayerAction {
     MuteEmotes,
     Friend,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct TeamButtonBlocks {
+    join: Option<String>,
+    switch: Option<String>,
+}
+
+fn team_button_blocks(
+    settings: Option<rivive::ServerSettings7>,
+    active_players: Option<usize>,
+    wait: u32,
+    observer: bool,
+    ru: bool,
+) -> TeamButtonBlocks {
+    let tr = language(ru);
+    let countdown =
+        (wait > 0).then(|| format!("{} {wait} {}", tr("Wait", "Ждать"), tr("s", "с")));
+    let locked = settings.is_some_and(|rules| rules.team_lock);
+    let join = settings
+        .filter(|_| observer)
+        .and_then(|rules| {
+            if rules.team_lock {
+                Some(tr("Locked", "Закрыто").to_owned())
+            } else if active_players.is_some_and(|n| n >= rules.player_slots) {
+                Some(tr("Full", "Мест нет").to_owned())
+            } else {
+                None
+            }
+        })
+        .or_else(|| countdown.clone());
+    let switch = if locked {
+        Some(tr("Locked", "Закрыто").to_owned())
+    } else {
+        countdown
+    };
+    TeamButtonBlocks { join, switch }
+}
+
+fn client_team_button_blocks(client: &Client, observer: bool, ru: bool) -> TeamButtonBlocks {
+    team_button_blocks(
+        client.server_settings7(),
+        client.snapshot().map(|s| s.team_sizes().iter().sum()),
+        client.team_change_wait(),
+        observer,
+        ru,
+    )
+}
 struct Row {
     key: &'static str,
     label: &'static str,
@@ -544,28 +591,9 @@ impl App {
         } else {
             tr("Connect Dummy", "Подключить Dummy")
         };
-        let join_block = self
-            .active_client()
-            .server_settings7()
-            .filter(|_| observer)
-            .and_then(|rules| {
-                if rules.team_lock {
-                    Some(tr("Locked", "Закрыто"))
-                } else if self
-                    .active_client()
-                    .snapshot()
-                    .is_some_and(|s| s.team_sizes().iter().sum::<usize>() >= rules.player_slots)
-                {
-                    Some(tr("Full", "Мест нет"))
-                } else {
-                    None
-                }
-            });
         let client = self.active_client();
-        let wait = client.team_change_wait();
-        let countdown =
-            (wait > 0).then(|| format!("{} {wait} {}", tr("Wait", "Ждать"), tr("s", "с")));
-        let join_block = join_block.or(countdown.as_deref());
+        let blocks = client_team_button_blocks(client, observer, self.ru);
+        let join_block = blocks.join.as_deref();
         let classic = client.classic7();
         let snap = client.snapshot();
         let teams = classic && snap.and_then(|s| s.round_info()).is_some_and(|r| r.teams);
@@ -617,12 +645,7 @@ impl App {
                         .and_then(|id| s.get(PLAYER_INFO, id))
                         .is_some_and(|p| p[2] == 0)
                 });
-                if client
-                    .server_settings7()
-                    .is_some_and(|rules| rules.team_lock)
-                {
-                    disabled(last, tr("Locked", "Закрыто"));
-                } else if let Some(reason) = countdown.as_deref() {
+                if let Some(reason) = blocks.switch.as_deref() {
                     disabled(last, reason);
                 } else if red {
                     item(last, tr("Join blue", "В синие"), Join(1));
@@ -1218,6 +1241,140 @@ mod tests {
         let scale = rows.iter().find(|r| r.key == "cl_hud_scale").unwrap();
         assert_eq!(scale.next(1, false), scale.value + 5);
         assert_eq!(scale.next(-1, true), scale.value - 1);
+        Ok(())
+    }
+
+    #[test]
+    fn pause_team_button_blocks_cover_lock_slots_and_cooldown() -> Result<()> {
+        let rules = |team_lock, player_slots| {
+            Some(rivive::ServerSettings7 {
+                kick_vote: true,
+                kick_min: 0,
+                spec_vote: true,
+                team_lock,
+                team_balance: false,
+                player_slots,
+            })
+        };
+        assert_eq!(
+            team_button_blocks(None, Some(2), 0, true, false),
+            TeamButtonBlocks {
+                join: None,
+                switch: None,
+            }
+        );
+        assert_eq!(
+            team_button_blocks(None, Some(2), 4, false, false),
+            TeamButtonBlocks {
+                join: Some("Wait 4 s".into()),
+                switch: Some("Wait 4 s".into()),
+            }
+        );
+        assert_eq!(
+            team_button_blocks(rules(true, 2), Some(2), 3, true, false),
+            TeamButtonBlocks {
+                join: Some("Locked".into()),
+                switch: Some("Locked".into()),
+            }
+        );
+        assert_eq!(
+            team_button_blocks(rules(true, 2), Some(2), 3, false, false),
+            TeamButtonBlocks {
+                join: Some("Wait 3 s".into()),
+                switch: Some("Locked".into()),
+            }
+        );
+        assert_eq!(
+            team_button_blocks(rules(false, 4), Some(4), 2, true, false),
+            TeamButtonBlocks {
+                join: Some("Full".into()),
+                switch: Some("Wait 2 s".into()),
+            }
+        );
+        assert_eq!(
+            team_button_blocks(rules(false, 4), Some(4), 2, false, false),
+            TeamButtonBlocks {
+                join: Some("Wait 2 s".into()),
+                switch: Some("Wait 2 s".into()),
+            }
+        );
+        assert_eq!(
+            team_button_blocks(rules(false, 4), Some(3), 0, true, false),
+            TeamButtonBlocks {
+                join: None,
+                switch: None,
+            }
+        );
+        assert_eq!(
+            team_button_blocks(rules(false, 4), Some(4), 2, true, true),
+            TeamButtonBlocks {
+                join: Some("Мест нет".into()),
+                switch: Some("Ждать 2 с".into()),
+            }
+        );
+
+        let server = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        server.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let mut client = Client::connect(
+            server.local_addr()?,
+            Config {
+                sixup: true,
+                cache: None,
+                ..Default::default()
+            },
+        )?;
+        let mut buf = [0u8; 1400];
+        let (n, peer) = server.recv_from(&mut buf)?;
+        assert!(n >= 12);
+        let local: [u8; 4] = buf[8..12].try_into()?;
+        let mut pkt = vec![0x04, 0, 0];
+        pkt.extend_from_slice(&local);
+        pkt.push(5);
+        pkt.extend_from_slice(&[1, 2, 3, 4]);
+        server.send_to(&pkt, peer)?;
+        client.update(&Input::default())?;
+        let _ = server.recv_from(&mut buf)?;
+        let mut accept = vec![0x04, 0, 0];
+        accept.extend_from_slice(&local);
+        accept.push(2);
+        server.send_to(&accept, peer)?;
+        client.update(&Input::default())?;
+
+        let send_settings = |seq: u8, team_lock: u8| -> Result<()> {
+            let mut msg = vec![0, 0, 1];
+            msg.extend_from_slice(&local);
+            msg.extend_from_slice(&[64, 7, seq, 34, 1, 0, 1, team_lock, 0, 16]);
+            server.send_to(&msg, peer)?;
+            Ok(())
+        };
+        send_settings(1, 1)?;
+        client.update(&Input::default())?;
+
+        let mut a = App::new(vec2(800., 600.), Config::default(), None, true);
+        a.client = Some(client);
+        assert_eq!(
+            client_team_button_blocks(a.active_client(), true, false),
+            TeamButtonBlocks {
+                join: Some("Locked".into()),
+                switch: Some("Locked".into()),
+            }
+        );
+        assert_eq!(
+            client_team_button_blocks(a.active_client(), false, false),
+            TeamButtonBlocks {
+                join: None,
+                switch: Some("Locked".into()),
+            }
+        );
+        send_settings(2, 0)?;
+        a.client.as_mut().unwrap().update(&Input::default())?;
+        assert_eq!(
+            client_team_button_blocks(a.active_client(), true, false),
+            TeamButtonBlocks {
+                join: None,
+                switch: None,
+            }
+        );
         Ok(())
     }
 

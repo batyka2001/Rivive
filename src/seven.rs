@@ -238,7 +238,11 @@ impl Session {
             });
         }
         if h == 21 << 1 {
-            return Ok(self.game_message(r).unwrap_or_default());
+            return Ok(if vital {
+                self.game_message(r).unwrap_or_default()
+            } else {
+                [None, None]
+            });
         }
         let result = self.translate(data, vital, h, r, demo_event);
         // A bad optional profile or team announcement must not terminate
@@ -738,6 +742,13 @@ mod tests {
             translated.0,
             session.packet(&old.int(0).0, true)?[0].take().unwrap().0
         );
+        assert!(
+            session
+                .packet(&Message::game(21).int(0).0, false)?
+                .into_iter()
+                .all(|m| m.is_none())
+        );
+        assert!(session.packet(&Message::game(21).int(0).0, true)?[0].is_some());
         Ok(())
     }
 
