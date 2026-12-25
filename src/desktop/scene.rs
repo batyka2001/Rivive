@@ -44,6 +44,31 @@ struct Group {
     clip: Option<(Vec2, Vec2)>,
     layers: std::ops::Range<usize>,
 }
+struct Quad {
+    points: [Vec2; 4],
+    pivot: Vec2,
+    uv: [Vec2; 4],
+    colors: [Vec4; 4],
+    bounds: [Vec2; 2],
+    pos_env: [i32; 2],
+    color_env: [i32; 2],
+}
+impl Quad {
+    fn decode(q: &[i32; 38]) -> Self {
+        let points = std::array::from_fn(|i| pair(q, i * 2) / 1024.);
+        let min = points.into_iter().reduce(Vec2::min).unwrap();
+        let max = points.into_iter().reduce(Vec2::max).unwrap();
+        Self {
+            points,
+            pivot: pair(q, 8) / 1024.,
+            uv: std::array::from_fn(|i| pair(q, 26 + i * 2) / 1024.),
+            colors: std::array::from_fn(|i| four(q, 10 + i * 4) / 255.),
+            bounds: [min, max],
+            pos_env: [q[34], q[35]],
+            color_env: [q[36], q[37]],
+        }
+    }
+}
 enum Layer {
     Tiles {
         size: UVec2,
@@ -55,7 +80,7 @@ enum Layer {
         image: i32,
     },
     Quads {
-        quads: Vec<[i32; 38]>,
+        quads: Vec<Quad>,
         image: i32,
     },
     Other,
@@ -339,13 +364,14 @@ impl Scene {
                             ensure!((0..=65536).contains(&w[4]), "invalid quad count");
                             let len = w[4] as usize * 152;
                             charge(len)?;
-                            let mut quads = Vec::new();
+                            let mut quads = Vec::with_capacity(w[4] as usize);
                             if len > 0 {
                                 let raw = file.block(w[5] as usize, len)?;
                                 ensure!(raw.len() == len, "incomplete quads");
                                 for quad in raw.as_chunks::<152>().0 {
                                     let mut iter = words(quad);
-                                    quads.push(std::array::from_fn(|_| iter.next().unwrap()));
+                                    let raw_quad = std::array::from_fn(|_| iter.next().unwrap());
+                                    quads.push(Quad::decode(&raw_quad));
                                 }
                             }
                             Layer::Quads { quads, image: w[6] }
@@ -588,34 +614,62 @@ impl Scene {
                         }
                     }
                     Layer::Quads { quads, .. } => {
+                        let world_min =
+                            (vec2(clip.x, clip.y) - camera.half) / camera.scale + camera.center;
+                        let world_max =
+                            (vec2(clip.z, clip.w) - camera.half) / camera.scale + camera.center;
+                        let env_count = self.envelopes.len();
                         for q in quads {
-                            let pos = self.env([q[34], q[35]], time, Vec4::ZERO);
-                            let pivot = pair(q, 8) / 1024.;
-                            let rot = Vec2::from_angle(pos.z.to_radians());
-                            let points = std::array::from_fn(|i| {
-                                camera.screen(
-                                    rot.rotate(pair(q, i * 2) / 1024. - pivot)
-                                        + pivot
-                                        + pos.truncate().truncate(),
-                                )
-                            });
-                            if points.iter().all(|p| p.x < clip.x)
-                                || points.iter().all(|p| p.x > clip.z)
-                                || points.iter().all(|p| p.y < clip.y)
-                                || points.iter().all(|p| p.y > clip.w)
+                            let animated =
+                                q.pos_env[0] >= 0 && (q.pos_env[0] as usize) < env_count;
+                            let points = if !animated {
+                                if q.bounds[1].x < world_min.x
+                                    || q.bounds[0].x > world_max.x
+                                    || q.bounds[1].y < world_min.y
+                                    || q.bounds[0].y > world_max.y
+                                {
+                                    continue;
+                                }
+                                q.points.map(|p| camera.screen(p))
+                            } else {
+                                let pos = self.env(q.pos_env, time, Vec4::ZERO);
+                                let shift = pos.truncate().truncate();
+                                if pos.z == 0. {
+                                    if q.bounds[1].x + shift.x < world_min.x
+                                        || q.bounds[0].x + shift.x > world_max.x
+                                        || q.bounds[1].y + shift.y < world_min.y
+                                        || q.bounds[0].y + shift.y > world_max.y
+                                    {
+                                        continue;
+                                    }
+                                    q.points.map(|p| camera.screen(p + shift))
+                                } else {
+                                    let rot = Vec2::from_angle(pos.z.to_radians());
+                                    let points = q.points.map(|p| {
+                                        camera.screen(rot.rotate(p - q.pivot) + q.pivot + shift)
+                                    });
+                                    if points.iter().all(|p| p.x < clip.x)
+                                        || points.iter().all(|p| p.x > clip.z)
+                                        || points.iter().all(|p| p.y < clip.y)
+                                        || points.iter().all(|p| p.y > clip.w)
+                                    {
+                                        continue;
+                                    }
+                                    points
+                                }
+                            };
+                            let mut tint = if q.color_env[0] >= 0
+                                && (q.color_env[0] as usize) < env_count
                             {
-                                continue;
-                            }
-                            let mut tint = self.env([q[36], q[37]], time, Vec4::ONE);
+                                self.env(q.color_env, time, Vec4::ONE)
+                            } else {
+                                Vec4::ONE
+                            };
                             tint.w *= opacity;
                             if tint.w <= 0. {
                                 continue;
                             }
-                            add(
-                                points,
-                                std::array::from_fn(|i| pair(q, 26 + i * 2) / 1024.),
-                                std::array::from_fn(|i| rgba(four(q, 10 + i * 4) / 255. * tint)),
-                            );
+                            add(points, q.uv, q.colors.map(|c| rgba(c * tint)));
                         }
                     }
                     Layer::Other => {}

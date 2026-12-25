@@ -81,21 +81,41 @@ fn outlined_glyph(alpha: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
 
 struct Atlas {
     texture: Texture,
+    generation: u64,
     x: u32,
     y: u32,
     row: u32,
     glyphs: HashMap<(char, u16, bool), (fontdue::Metrics, Rect)>,
+    ascii_advances: HashMap<u16, [f32; 95]>,
+    advances: HashMap<(char, u16), f32>,
 }
 impl Atlas {
     const DIM: u32 = 2048;
     fn new(gpu: &Gpu) -> Self {
         Self {
             texture: gpu.texture(Self::DIM, Self::DIM, None, false),
+            generation: 0,
             x: 1,
             y: 1,
             row: 0,
             glyphs: HashMap::new(),
+            ascii_advances: HashMap::new(),
+            advances: HashMap::new(),
         }
+    }
+    fn ascii_table(&mut self, font: &fontdue::Font, size: u16) -> &[f32; 95] {
+        self.ascii_advances.entry(size).or_insert_with(|| {
+            std::array::from_fn(|i| fallback::advance(font, (32 + i as u8) as char, size))
+        })
+    }
+    fn advance(&mut self, font: &fontdue::Font, c: char, size: u16) -> f32 {
+        if matches!(c, ' '..='~') {
+            return self.ascii_table(font, size)[(c as u32 - 32) as usize];
+        }
+        *self
+            .advances
+            .entry((c, size))
+            .or_insert_with(|| fallback::advance(font, c, size))
     }
     fn glyph(
         &mut self,
@@ -129,7 +149,12 @@ impl Atlas {
         }
         // Old batches keep their bindings until this frame has been submitted.
         if self.y + h + 1 > Self::DIM {
-            *self = Self::new(gpu);
+            self.texture = gpu.texture(Self::DIM, Self::DIM, None, false);
+            self.generation += 1;
+            self.x = 1;
+            self.y = 1;
+            self.row = 0;
+            self.glyphs.clear();
         }
         let rect = Rect::new(self.x as f32, self.y as f32, w as f32, h as f32);
         if w > 0 && h > 0 {
@@ -437,9 +462,46 @@ impl Canvas {
         (line, offset)
     }
     pub fn width(&self, s: &str, size: u16) -> f32 {
-        s.chars()
-            .map(|c| fallback::advance(&self.font, c, size))
-            .sum()
+        if s.is_empty() {
+            return 0.;
+        }
+        let mut atlas = self.atlas.borrow_mut();
+        if s.is_ascii() {
+            let table = atlas.ascii_table(&self.font, size);
+            return s
+                .bytes()
+                .map(|b| {
+                    if (32..=126).contains(&b) {
+                        table[(b - 32) as usize]
+                    } else {
+                        fallback::advance(&self.font, b as char, size)
+                    }
+                })
+                .sum();
+        }
+        s.chars().map(|c| atlas.advance(&self.font, c, size)).sum()
+    }
+    pub fn fit(&self, s: &str, width: f32, size: u16) -> String {
+        let mut atlas = self.atlas.borrow_mut();
+        let mut total = 0.;
+        let mut end = 0;
+        let mut cut = 0;
+        let limit = width - 20.;
+        for (i, c) in s.char_indices().take(128) {
+            total += atlas.advance(&self.font, c, size);
+            end = i + c.len_utf8();
+            if total <= limit {
+                cut = end;
+            }
+        }
+        if total <= width {
+            s[..end].to_owned()
+        } else {
+            let mut out = String::with_capacity(cut + '…'.len_utf8());
+            out.push_str(&s[..cut]);
+            out.push('…');
+            out
+        }
     }
     pub fn text(&self, s: &str, x: f32, y: f32, size: u16, c: Color) {
         self.draw_text(s, x, y, size, c, false);
@@ -448,29 +510,80 @@ impl Canvas {
         self.draw_text(s, x, y, size, c, true);
     }
     fn draw_text(&self, s: &str, mut x: f32, y: f32, size: u16, c: Color, outline: bool) {
+        if s.is_empty() {
+            return;
+        }
         let scale = self.scale.get();
         let px = (size as f32 * scale).round().clamp(1., 192.) as u16;
+        let clip = self
+            .menu_clip
+            .get()
+            .unwrap_or([0, 0, self.size.x as u32, self.size.y as u32]);
+        let mul = vec2(2., -2.) / self.size;
+        let offset = self.offset.get() * mul + vec2(-1., 1.);
+        let inv_atlas = Vec2::splat(1. / Atlas::DIM as f32);
+        let color = c.0;
         let mut atlas = self.atlas.borrow_mut();
+        let mut frame = self.frame.borrow_mut();
+        let mut batch_gen = None;
         for ch in s.chars() {
             let (m, src) = atlas.glyph(&self.gpu, &self.font, ch, px, outline);
             if m.width != 0 && m.height != 0 {
+                if batch_gen != Some(atlas.generation) {
+                    let matches = frame.batches.last().is_some_and(|last| {
+                        last.tile.is_none()
+                            && last.binding == atlas.texture.binding
+                            && last.clip == clip
+                    });
+                    if !matches {
+                        let first = frame.vertices.len() as u32 / 4 * 6;
+                        frame.batches.push(Batch {
+                            tile: None,
+                            binding: atlas.texture.binding.clone(),
+                            clip,
+                            indices: first..first,
+                        });
+                    }
+                    batch_gen = Some(atlas.generation);
+                }
+                frame.batches.last_mut().unwrap().indices.end += 6;
                 let origin =
                     (vec2(x, y) * scale).round() + vec2(m.xmin as f32, -m.ymin as f32 - src.h);
-                let dim = vec2(src.w, src.h);
-                self.sprite(
-                    &atlas.texture,
-                    src,
-                    (origin + dim * 0.5) / scale,
-                    dim / scale,
-                    0.,
-                    false,
-                    c,
-                );
+                let x0 = origin.x * mul.x + offset.x;
+                let y0 = origin.y * mul.y + offset.y;
+                let x1 = (origin.x + src.w) * mul.x + offset.x;
+                let y1 = (origin.y + src.h) * mul.y + offset.y;
+                let u0 = src.x * inv_atlas.x;
+                let v0 = src.y * inv_atlas.y;
+                let u1 = (src.x + src.w) * inv_atlas.x;
+                let v1 = (src.y + src.h) * inv_atlas.y;
+                frame.vertices.extend_from_slice(&[
+                    Vertex {
+                        position: [x0, y0],
+                        uv: [u0, v0],
+                        color,
+                    },
+                    Vertex {
+                        position: [x1, y0],
+                        uv: [u1, v0],
+                        color,
+                    },
+                    Vertex {
+                        position: [x0, y1],
+                        uv: [u0, v1],
+                        color,
+                    },
+                    Vertex {
+                        position: [x1, y1],
+                        uv: [u1, v1],
+                        color,
+                    },
+                ]);
             }
             x += if size == px {
                 m.advance_width
             } else {
-                fallback::advance(&self.font, ch, size)
+                atlas.advance(&self.font, ch, size)
             };
         }
     }

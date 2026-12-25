@@ -220,9 +220,10 @@ impl Renderer {
     ) {
         let z = view.scale;
         let size = 32. * z;
-        let show = options.cl_text_entities != 0 && size >= options.gfx_text_overlay as f32;
-        let font =
-            (size * 0.49 * options.cl_text_entities_size as f32 / 100.).clamp(4., 48.) as u16;
+        let label_font = (options.cl_text_entities != 0 && size >= options.gfx_text_overlay as f32)
+            .then(|| {
+                (size * 0.49 * options.cl_text_entities_size as f32 / 100.).clamp(4., 48.) as u16
+            });
         let (xs, ys) = view.tiles();
         let (x0, y0) = ((*xs.start()).max(0), (*ys.start()).max(0));
         let (x1, y1) = (
@@ -233,59 +234,37 @@ impl Renderer {
             return;
         }
         let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
-        if size < 9. && w * h > 32768 && self.draw_entity_grid(view, map, alpha, [x0, y0, w, h]) {
+        if self.draw_entity_grid(view, map, alpha, [x0, y0, w, h], label_font) {
             return;
         }
+        self.entity_view_cpu(view, map, alpha, [x0, y0, x1, y1], label_font);
+    }
+    fn entity_view_cpu(
+        &self,
+        view: View,
+        map: &Map,
+        alpha: f32,
+        [x0, y0, x1, y1]: [i32; 4],
+        label_font: Option<u16>,
+    ) {
+        let z = view.scale;
+        let size = 32. * z;
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let i = y as usize * map.width + x as usize;
                 let p = view.screen(vec2(x as f32, y as f32) * 32. + Vec2::splat(16.));
-                let label = |n: u8, dy: f32, tint: Color| {
-                    if show && n > 0 {
-                        let s = n.to_string();
-                        let px = if n >= 100 { font * 2 / 3 } else { font };
-                        center(
-                            &self.canvas,
-                            &s,
-                            p.x,
-                            p.y + dy * size + px as f32 * 0.34,
-                            px,
-                            tint.with_alpha(alpha),
-                        );
-                    }
-                };
-                let sw = map.switch.get(i).copied().unwrap_or_default();
-                let tele = map.tele.get(i).copied().unwrap_or_default();
-                let tune = map.tune.get(i).copied().unwrap_or_default();
                 for [id, flags] in entity_grid::cells(map, i) {
                     if id > 0 && id < 190 {
                         self.editor_tile(id, flags, p, size, alpha);
                     }
                 }
-                if tele[1] != 0 {
-                    label(
-                        tele[0],
-                        0.,
-                        if matches!(tele[1], 27 | 30) {
-                            MINT
-                        } else {
-                            PINK
-                        },
-                    );
-                }
-                if sw[1] != 0 {
-                    label(sw[0], -0.23, WHITE);
-                    label(sw[3], 0.23, MINT);
-                }
-                if tune[1] != 0 {
-                    label(tune[0], 0., WHITE);
-                }
                 if let Some(t) = map.speedup.get(i)
                     && t[0] > 0
                 {
                     self.speedup_arrow(p, z, t, alpha);
-                    label(t[0], -0.23, WHITE);
-                    label(t[1], 0.23, WHITE);
+                }
+                if let Some(font) = label_font {
+                    self.entity_tile_labels(map, i, p, size, font, alpha);
                 }
             }
         }

@@ -203,6 +203,9 @@ impl Renderer {
                 4 => &mut self.hud_sheet,
                 _ => &mut self.extras,
             } = tex;
+            if i == 0 {
+                self.invalidate_entity_grid();
+            }
         }
     }
     pub(super) fn assets_page(&self, a: &mut App, m: Vec2) {
