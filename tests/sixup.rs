@@ -683,3 +683,63 @@ fn seven_registered_chat_commands() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires original DDNet server, maps7, sqlite3 and Linux FIFO"]
+fn map_info_from_server_database_with_dummy() -> Result<()> {
+    let (server, addr) = support::start_with(&["sv_sixup 1", "sv_sqlite_file info.sqlite"])?;
+    let mut main = Client::connect(
+        addr,
+        Config {
+            sixup: true,
+            cache: None,
+            ..Default::default()
+        },
+    )?;
+    let mut dummy: Option<Client> = None;
+    for (generation, mapper) in [(1, ""), (2, "Мастер"), (3, "River")] {
+        if generation > 1 {
+            let status = std::process::Command::new("sqlite3")
+                .current_dir(&server.1)
+                .args(["-cmd", ".timeout 3000", "info.sqlite",
+                    &format!("INSERT OR REPLACE INTO record_maps(Map, Server, Mapper, Points, Stars) VALUES('Tutorial', 'Novice', '{mapper}', 4, 2)")])
+                .status()?;
+            ensure!(status.success(), "could not write test map metadata");
+            fs::write(server.1.join("test.fifo"), "reload\n")?;
+        }
+        let start = Instant::now();
+        loop {
+            main.update(&Input::default())?;
+            if dummy.is_none() && main.state() == State::Online {
+                dummy = Some(main.connect_dummy()?);
+            }
+            if let Some(other) = &mut dummy {
+                other.sync_dummy_map(&main)?;
+                other.update_dummy(&Input::default(), &main)?;
+                if main.map_generation() == generation
+                    && other.map_generation() == generation
+                    && main.state() == State::Online
+                    && other.state() == State::Online
+                    && !main.map_description.is_empty()
+                    && main.map_description == other.map_description
+                    && main.map_description.contains(mapper)
+                {
+                    assert!(main.map_description.contains("Tutorial"));
+                    if generation > 1 {
+                        assert!(main.map_description.contains("on Novice, ★★✰✰✰, 4 points"));
+                    }
+                    eprintln!("generation {generation}: {}", main.map_description);
+                    break;
+                }
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(12),
+                "generation {generation}, main {:?}, dummy {:?}",
+                main.map_description,
+                dummy.as_ref().map(|d| &d.map_description)
+            );
+            sleep(Duration::from_millis(2));
+        }
+    }
+    Ok(())
+}
