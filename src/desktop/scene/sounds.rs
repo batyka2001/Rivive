@@ -9,7 +9,33 @@ type Track = Arc<[[i16; 2]]>;
 type Bank = Vec<Option<Track>>;
 const HZ: usize = 24000;
 const MAX_FRAMES: usize = 8 * 1024 * 1024;
-const MAX_SOURCES: usize = 512;
+use rivive::map::MAX_SOUND_SOURCES as MAX_SOURCES;
+use std::{fs, io::Read, path::Path};
+
+fn external(dir: &Path, raw: &[u8], budget: usize) -> Option<Vec<u8>> {
+    let name = std::str::from_utf8(raw.strip_suffix(&[0])?).ok()?;
+    if name.is_empty()
+        || name.len() > 127
+        || name.trim() != name
+        || matches!(name, "." | "..")
+        || name.chars().any(char::is_control)
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+    {
+        return None;
+    }
+    let path = dir.join(format!("{name}.opus"));
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > budget as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(budget as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= budget).then_some(bytes)
+}
 
 fn decode(data: &[u8], left: &mut usize, stopped: impl Fn() -> bool) -> Result<Track> {
     let mut stream = OggOpusReader::new(data)?;
@@ -52,6 +78,12 @@ struct Source {
 }
 impl Soundscape {
     pub(super) fn read(file: &Datafile<'_>, groups: &[Group]) -> Result<Self> {
+        let dir = crate::desktop::demos::directory()
+            .ok()
+            .map(|p| p.with_file_name("mapres"));
+        Self::read_from(file, groups, dir.as_deref())
+    }
+    fn read_from(file: &Datafile<'_>, groups: &[Group], dir: Option<&Path>) -> Result<Self> {
         let mut scene = Self::default();
         let mut layers = Vec::new();
         let mut tracks = Vec::new();
@@ -70,24 +102,16 @@ impl Soundscape {
             for raw in &layers[g.layers.clone()] {
                 let w: Vec<_> = words(raw).take(7).collect();
                 if w.len() != 7
-                    || w[1] != 10
-                    || !(1..=2).contains(&w[3])
+                    || !matches!(w[1], 9 | 10)
                     || w[6] as usize >= tracks.len()
-                    || w[4] <= 0
+                    || w[4] as usize > MAX_SOURCES - scene.sources.len()
                 {
                     continue;
                 }
-                let count = w[4] as usize;
-                ensure!(
-                    count <= MAX_SOURCES - scene.sources.len(),
-                    "too many sound sources"
-                );
-                let Ok(bytes) = file.block(w[5] as usize, count * 52) else {
+                let Ok(sources) = file.sound_sources(raw) else {
                     continue;
                 };
-                for data in bytes.as_chunks::<52>().0 {
-                    let mut iter = words(data);
-                    let words = std::array::from_fn(|_| iter.next().unwrap());
+                for words in sources {
                     let track = w[6] as usize;
                     scene.sources.push(Source {
                         detail: w[2] & 1 != 0,
@@ -103,9 +127,11 @@ impl Soundscape {
         // source for it. Preserve indices even across missing external files.
         for raw in tracks {
             let w: Vec<_> = words(raw).take(4).collect();
-            // Never open paths supplied by a map.
+
             let data = if w.len() == 4 && w[1] == 0 {
                 file.block(w[3] as usize, budget).ok()
+            } else if w.len() == 4 && w[1] == 1 {
+                dir.and_then(|dir| external(dir, &file.block(w[2] as usize, 128).ok()?, budget))
             } else {
                 None
             };
@@ -424,6 +450,31 @@ mod tests {
         assert_eq!(player.frame(1.), [0.; 2]);
     }
     #[test]
+    fn external_tracks_are_confined_and_bounded() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("rv-mapres-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("Wind 1.opus"), b"test")?;
+        assert_eq!(external(&dir, b"Wind 1\0", 4).unwrap(), b"test");
+        assert!(external(&dir, b"Wind 1\0", 3).is_none());
+        for name in [
+            "./Wind 1\0",
+            "Wind 1",
+            "Wind 1\0more\0",
+            "..\\Wind 1\0",
+            "/Wind 1\0",
+            "C:Wind 1\0",
+        ] {
+            assert!(external(&dir, name.as_bytes(), 100).is_none());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("Wind 1.opus", dir.join("link.opus"))?;
+            assert!(external(&dir, b"link\0", 4).is_none());
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
     fn invalid_opus_is_optional() {
         assert!(decode(b"not an Opus file", &mut 16, || false).is_err());
     }
@@ -449,6 +500,32 @@ mod tests {
         assert_eq!(sounds.sources.len(), 1);
         let source = &sounds.sources[0];
         let packet = sounds.packets[0].as_deref().unwrap();
+        // Refer to the same track by name instead of by its embedded block.
+        let item = file
+            .items()
+            .find_map(|item| {
+                let (kind, data) = item.ok()?;
+                (kind == 7).then_some(data)
+            })
+            .context("missing sound item")?;
+        let raw = file.block(words(item).nth(2).unwrap() as usize, 128)?;
+        let name = std::str::from_utf8(raw.strip_suffix(&[0]).unwrap())?;
+        ensure!(
+            std::path::Path::new(name).file_name() == Some(std::ffi::OsStr::new(name)),
+            "unexpected test resource name"
+        );
+        let dir = std::env::temp_dir().join(format!("rv-mapres-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let mut external_map = bytes.clone();
+        let flag = item.as_ptr() as usize - bytes.as_ptr() as usize + 4;
+        external_map[flag..flag + 4].copy_from_slice(&1_i32.to_le_bytes());
+        let external_file = Datafile::parse(&external_map)?;
+        let missing = Soundscape::read_from(&external_file, &groups, Some(&dir))?;
+        assert!(missing.packets[0].is_none());
+        fs::write(dir.join(format!("{name}.opus")), packet)?;
+        let loaded = Soundscape::read_from(&external_file, &groups, Some(&dir))?;
+        assert_eq!(loaded.packets[0].as_deref(), Some(packet));
+        fs::remove_dir_all(dir)?;
         assert!(decode(packet, &mut 10, || false).is_err());
         assert!(decode(packet, &mut MAX_FRAMES.clone(), || true).is_err());
         println!(

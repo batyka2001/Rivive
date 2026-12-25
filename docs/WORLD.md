@@ -4,7 +4,7 @@
 
 Ссылка на проверку показывает, какой сценарий можно повторить. Она не гарантирует совпадения всех ветвей или кадров. Прочерк в среднем столбце означает пробел в переносе. По этой выборке нельзя вычислить общий процент готовности.
 
-Остаётся сравнить полное восстановление следа при запоздалом появлении снаряда, порядок групп частиц, разброс отскоков и поведение нестандартных карт. Отдельное поле скоростей CFlow не перенесено. Встроенные дорожки Opus ограничены общим бюджетом памяти. Внешние файлы карты клиент не открывает.
+Остаётся сравнить полное восстановление следа при запоздалом появлении снаряда, порядок групп частиц, разброс отскоков и поведение нестандартных карт. Отдельное поле скоростей CFlow не перенесено. Встроенные дорожки Opus и внешние файлы из mapres используют общий бюджет памяти. Слои типа 9 преобразуются в тип 10 при сохранении в редакторе.
 
 Для сверки запустите `python3 tests/world_inventory.py --check` в каталоге `rust-client`. Без флага скрипт обновит ссылки.
 
@@ -67,10 +67,10 @@
 | DDNet | Rust | Проверка сценария |
 | --- | --- | --- |
 | [`CMapSounds::Play`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L21) | [`game_event`](../src/client/events.rs#L198) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
-| [`CMapSounds::PlayAt`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L31) | [`trigger`](../src/desktop/scene/sounds.rs#L203) | [`triggered_map_tracks_are_panned_and_do_not_loop`](../src/desktop/scene/sounds.rs#L365) |
+| [`CMapSounds::PlayAt`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L31) | [`trigger`](../src/desktop/scene/sounds.rs#L229) | [`triggered_map_tracks_are_panned_and_do_not_loop`](../src/desktop/scene/sounds.rs#L391) |
 | [`CMapSounds::StopAll`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L41) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
-| [`CMapSounds::OnMapLoad`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L50) | [`read`](../src/desktop/scene/sounds.rs#L54) | [`original_sunny_side_up`](../src/desktop/scene/sounds.rs#L432) |
-| [`CMapSounds::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L150) | [`ambient`](../src/desktop/scene/sounds.rs#L267) | [`loop_seek_and_stop`](../src/desktop/scene/sounds.rs#L403) |
+| [`CMapSounds::OnMapLoad`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L50) | [`read`](../src/desktop/scene/sounds.rs#L80) | [`original_sunny_side_up`](../src/desktop/scene/sounds.rs#L483) |
+| [`CMapSounds::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L150) | [`ambient`](../src/desktop/scene/sounds.rs#L293) | [`loop_seek_and_stop`](../src/desktop/scene/sounds.rs#L429) |
 | [`CMapSounds::Clear`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L241) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
 | [`CMapSounds::OnStateChange`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L253) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
 | [`CMapSounds::SoundEnabled`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L259) | [`play`](../src/desktop/mod.rs#L661) | — |

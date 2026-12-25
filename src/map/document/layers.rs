@@ -158,10 +158,30 @@ impl Document {
     }
 
     pub(super) fn with_layers(&self, game: Vec<u8>) -> Result<Vec<u8>> {
-        if self.edited.is_empty() {
+        let file = Datafile::parse(&game)?;
+        // Append converted blocks. Old block IDs may be referenced by other items.
+        let mut converted = BTreeMap::new();
+        let mut remaining = MAX_SOUND_SOURCES;
+        for (i, item) in file.items().enumerate() {
+            let (kind, data) = item?;
+            if kind == 5
+                && data.len() >= 28
+                && word(data, 1)? == 9
+                && word(data, 4)? <= remaining
+                && let Ok(sources) = file.sound_sources(data)
+            {
+                remaining -= sources.len();
+                let raw: Vec<_> = sources
+                    .into_iter()
+                    .flatten()
+                    .flat_map(i32::to_le_bytes)
+                    .collect();
+                converted.insert(i, raw);
+            }
+        }
+        if self.edited.is_empty() && converted.is_empty() {
             return Ok(game);
         }
-        let file = Datafile::parse(&game)?;
         let mut ids = BTreeSet::new();
         let mut targets = BTreeMap::new();
         let mut order = 0;
@@ -203,9 +223,11 @@ impl Document {
             })
             .collect();
         let blocks = file.offsets.len() / 4;
+        let sound_base = blocks + 2 * new.len();
+        let total = sound_base + converted.values().filter(|data| !data.is_empty()).count();
         let items = file.item_offsets.len() / 4;
         ensure!(
-            items + new.len() <= 1_000_000 && blocks + 2 * new.len() <= 1_000_000,
+            items + new.len() <= 1_000_000 && total <= 1_000_000,
             "too many map entries"
         );
         let mut descriptors = Vec::new();
@@ -237,7 +259,7 @@ impl Document {
         }
         ensure!(found, "missing layer type");
         put(&mut out, 5, items + new.len());
-        let total = blocks + 2 * new.len();
+
         put(&mut out, 6, total);
         let item_base = out.len() / 4;
         let block_base = item_base + items + new.len();
@@ -248,6 +270,7 @@ impl Document {
         );
         let object_start = out.len();
         let mut groups = 0;
+        let mut sound_blocks = Vec::new();
         for i in 0..items {
             let item = indexed(file.objects, file.item_offsets, i)?;
             let offset = out.len() - object_start;
@@ -258,6 +281,15 @@ impl Document {
             );
             let start = out.len();
             out.extend(item);
+            if let Some(data) = converted.get(&i) {
+                let layer = &mut out[start + 8..];
+                put(layer, 1, 10);
+                put(layer, 3, 2);
+                if !data.is_empty() {
+                    put(layer, 5, sound_base + sound_blocks.len());
+                    sound_blocks.push(data.as_slice());
+                }
+            }
             if word(item, 0)? >> 16 == 4 {
                 let group = &mut out[start + 8..];
                 let first = word(group, 5)?;
@@ -294,6 +326,8 @@ impl Document {
             put(&mut out, block_base + id, offset);
             let changed = if id < blocks {
                 targets.get(&id).map(|l| l.read(&self.map))
+            } else if id >= sound_base {
+                Some(sound_blocks[id - sound_base])
             } else if (id - blocks) % 2 == 0 {
                 Some(blank.as_slice())
             } else {
@@ -318,5 +352,69 @@ impl Document {
         put(&mut out, 2, size - 16);
         put(&mut out, 8, size - base);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_sound_layer_survives_physics_edits_and_second_save() -> Result<()> {
+        // Reuse a DATA writer to construct an old layer with eight 36-byte sources.
+        let mut doc = Document::new(18, 8)?;
+        let words = [-1234_i32, 4567, 1, 3, 800, -1, -80, 2, 120];
+        let data: Vec<_> = words.into_iter().flat_map(i32::to_le_bytes).collect();
+        for (i, pair) in data.as_chunks::<2>().0.iter().enumerate() {
+            doc.set_layer_cell(Tele, i, [pair[1], pair[0], 0, 0, 0, 0])?;
+        }
+        let mut bytes = doc.encode()?;
+        let file = Datafile::parse(&bytes)?;
+        let (i, (_, _, layer)) = file
+            .entries()
+            .enumerate()
+            .find_map(|(i, e)| {
+                let e = e.ok()?;
+                (e.0 == 5 && word(e.2, 6).ok()? == Tele.flag()).then_some((i, e))
+            })
+            .unwrap();
+        let offset =
+            bytes.len() - file.data.len() - file.objects.len() + word(file.item_offsets, i)? + 8;
+        let block = word(layer, Tele.field(3))?;
+        let raw = file.block(block, 288)?;
+        let layer = &mut bytes[offset..];
+        for (i, value) in [0, 9, 1, 1, 8, block, 0].into_iter().enumerate() {
+            put(layer, i, value);
+        }
+        let mut doc = Document::open(bytes)?;
+        doc.set_layer_cell(Front, 3, [7, 0, 0, 0, 0, 0])?;
+        let out = doc.encode()?;
+        let file = Datafile::parse(&out)?;
+        let layer = file
+            .items()
+            .find_map(|e| {
+                let (kind, layer) = e.ok()?;
+                (kind == 5 && word(layer, 1).ok()? == 10).then_some(layer)
+            })
+            .context("modern layer missing")?;
+        assert_eq!(word(layer, 2)?, 1);
+        assert_eq!(word(layer, 3)?, 2);
+        assert_eq!(word(layer, 6)?, 0);
+        let sources = file.sound_sources(layer)?;
+        assert_eq!(sources.len(), 8);
+        assert_eq!(
+            sources[0],
+            [-1234, 4567, 1, 1, 3, 0, -1, -80, 2, 120, 1, 800, 0]
+        );
+        assert_eq!(file.block(block, 288)?, raw);
+        let mut bad = layer.to_vec();
+        put(&mut bad, 4, 9);
+        assert!(file.sound_sources(&bad).is_err());
+        put(&mut bad, 4, MAX_SOUND_SOURCES + 1);
+        assert!(file.sound_sources(&bad).is_err());
+        let reopened = Document::open(out.clone())?;
+        assert_eq!(reopened.layer_cell(Front, 3).unwrap()[0], 7);
+        assert_eq!(reopened.encode()?, out);
+        Ok(())
     }
 }

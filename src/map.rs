@@ -1,10 +1,12 @@
 //! Read gameplay layers from DATA v3/v4. All offsets are relative to their
 //! individual sections. Limit inflated tile data independently of file size.
 mod document;
+mod sounds;
 pub use crate::physics::ZoneSettings;
 use anyhow::{Context, Result, ensure};
 pub use document::{Cell, Document, PhysicsLayer};
 use flate2::read::ZlibDecoder;
+pub use sounds::MAX_SOUND_SOURCES;
 use std::io::Read;
 
 const MAX_TILES: usize = 16 * 1024 * 1024;
