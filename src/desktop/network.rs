@@ -364,7 +364,8 @@ mod tests {
 
     struct ProxyClient {
         upstream: UdpSocket,
-        ack: u16,
+        client_ack: u16,
+        server_ack: u16,
         token: Option<[u8; 4]>,
         frozen: bool,
     }
@@ -408,7 +409,8 @@ mod tests {
                         up.connect(self.upstream)?;
                         e.insert(ProxyClient {
                             upstream: up,
-                            ack: 0,
+                            client_ack: 0,
+                            server_ack: 0,
                             token: None,
                             frozen: false,
                         })
@@ -416,7 +418,7 @@ mod tests {
                 };
                 if !entry.frozen {
                     if n >= 2 {
-                        entry.ack = u16::from_be_bytes([buf[0] & 3, buf[1]]);
+                        entry.client_ack = u16::from_be_bytes([buf[0] & 3, buf[1]]);
                     }
                     let _ = entry.upstream.send(&buf[..n]);
                 }
@@ -430,6 +432,9 @@ mod tests {
                     };
                     if entry.frozen {
                         continue;
+                    }
+                    if n >= 2 {
+                        entry.server_ack = u16::from_be_bytes([buf[0] & 3, buf[1]]);
                     }
                     if self.seven {
                         if n >= 7 {
@@ -471,7 +476,7 @@ mod tests {
                 }
                 msg.push(next);
             }
-            let seq = (entry.ack + 1) & 1023;
+            let seq = (entry.client_ack + 1) & 1023;
             let split = if self.seven { 6 } else { 4 };
             let mask = (1u8 << split) - 1;
             let mut body = vec![
@@ -485,7 +490,7 @@ mod tests {
             {
                 body.extend(token);
             }
-            let mut pkt = vec![0u8, 0u8, 1u8];
+            let mut pkt = vec![(entry.server_ack >> 8) as u8, entry.server_ack as u8, 1u8];
             if self.seven {
                 pkt.extend(entry.token.context("missing 0.7 token")?);
             }
