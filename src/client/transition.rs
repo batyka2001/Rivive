@@ -43,10 +43,10 @@ impl Client {
                     return Ok(false);
                 };
                 peer.set_port(port);
-                ensure!(
-                    !self.is_dummy || peer == self.peer,
-                    "Dummy cannot follow a different server port"
-                );
+                if self.is_dummy && peer != self.peer {
+                    self.transition = Some(ServerTransition::Redirect(peer));
+                    anyhow::bail!("Dummy cannot follow a different server port");
+                }
             }
             _ => return Ok(false),
         }
@@ -294,6 +294,10 @@ mod tests {
                 )],
             )?;
             assert!(d.update_dummy(&Input::default(), &main).is_err());
+            assert_eq!(
+                d.take_server_transition(),
+                Some(ServerTransition::Redirect(other.local_addr()?))
+            );
             assert_eq!(d.peer, main.peer);
         }
         Ok(())

@@ -129,7 +129,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::UdpSocket;
+    use std::{collections::HashMap, net::UdpSocket, sync::Arc};
     fn app() -> App {
         let mut a = App::new(
             vec2(1024., 720.),
@@ -360,5 +360,277 @@ mod tests {
     #[ignore = "requires DDNET_SERVER"]
     fn ports_and_sixup_rcon_on_original_server() -> Result<()> {
         original(true)
+    }
+
+    struct ProxyClient {
+        upstream: UdpSocket,
+        ack: u16,
+        token: Option<[u8; 4]>,
+        frozen: bool,
+    }
+
+    struct RedirectProxy {
+        socket: UdpSocket,
+        upstream: std::net::SocketAddr,
+        seven: bool,
+        clients: HashMap<std::net::SocketAddr, ProxyClient>,
+    }
+
+    impl RedirectProxy {
+        fn new(upstream: std::net::SocketAddr, seven: bool) -> Result<Self> {
+            let socket = UdpSocket::bind("127.0.0.1:0")?;
+            socket.set_nonblocking(true)?;
+            Ok(Self {
+                socket,
+                upstream,
+                seven,
+                clients: HashMap::new(),
+            })
+        }
+
+        fn addr(&self) -> Result<std::net::SocketAddr> {
+            Ok(self.socket.local_addr()?)
+        }
+
+        fn pump(&mut self) -> Result<()> {
+            let mut buf = [0u8; 2048];
+            loop {
+                let (n, src) = match self.socket.recv_from(&mut buf) {
+                    Ok(pair) => pair,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(e.into()),
+                };
+                let entry = match self.clients.entry(src) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let up = UdpSocket::bind("127.0.0.1:0")?;
+                        up.set_nonblocking(true)?;
+                        up.connect(self.upstream)?;
+                        e.insert(ProxyClient {
+                            upstream: up,
+                            ack: 0,
+                            token: None,
+                            frozen: false,
+                        })
+                    }
+                };
+                if !entry.frozen {
+                    if n >= 2 {
+                        entry.ack = u16::from_be_bytes([buf[0] & 3, buf[1]]);
+                    }
+                    let _ = entry.upstream.send(&buf[..n]);
+                }
+            }
+            for (&client_addr, entry) in &mut self.clients {
+                loop {
+                    let n = match entry.upstream.recv(&mut buf) {
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(e) => return Err(e.into()),
+                    };
+                    if entry.frozen {
+                        continue;
+                    }
+                    if self.seven {
+                        if n >= 7 {
+                            entry.token = Some(buf[3..7].try_into().unwrap());
+                        }
+                    } else if n >= 12
+                        && (buf[0] & 0x10) != 0
+                        && buf[3] == 2
+                        && &buf[4..8] == b"TKEN"
+                    {
+                        entry.token = Some(buf[8..12].try_into().unwrap());
+                    }
+                    let _ = self.socket.send_to(&buf[..n], client_addr);
+                }
+            }
+            Ok(())
+        }
+
+        fn send_redirect(&mut self, client_port: u16, target_port: u16) -> Result<()> {
+            let (&client_addr, entry) = self
+                .clients
+                .iter_mut()
+                .find(|(addr, _)| addr.port() == client_port)
+                .context("proxy client not found")?;
+            entry.frozen = true;
+            let mut msg = vec![1u8];
+            msg.extend(uuid::uuid!("4efe406a-7774-33f1-bfde-1806ff6d1528").as_bytes());
+            let mut b = (target_port & 0x3f) as u8;
+            let mut rest = target_port >> 6;
+            if rest != 0 {
+                b |= 0x80;
+            }
+            msg.push(b);
+            while rest != 0 {
+                let mut next = (rest & 0x7f) as u8;
+                rest >>= 7;
+                if rest != 0 {
+                    next |= 0x80;
+                }
+                msg.push(next);
+            }
+            let seq = (entry.ack + 1) & 1023;
+            let split = if self.seven { 6 } else { 4 };
+            let mask = (1u8 << split) - 1;
+            let mut body = vec![
+                64 | (msg.len() >> split) as u8,
+                (msg.len() as u8 & mask) | (((seq >> 2) as u8) & !mask),
+                seq as u8,
+            ];
+            body.extend(&msg);
+            if !self.seven
+                && let Some(token) = entry.token
+            {
+                body.extend(token);
+            }
+            let mut pkt = vec![0u8, 0u8, 1u8];
+            if self.seven {
+                pkt.extend(entry.token.context("missing 0.7 token")?);
+            }
+            pkt.extend(body);
+            self.socket.send_to(&pkt, client_addr)?;
+            Ok(())
+        }
+    }
+
+    fn poll_with_proxy(
+        a: &mut App,
+        proxy: &mut RedirectProxy,
+        step: &str,
+        done: impl Fn(&App) -> bool,
+    ) -> Result<()> {
+        let view = View::new(Vec2::ZERO, 1., a.keys.size);
+        let start = Instant::now();
+        while !done(a) {
+            ensure!(
+                start.elapsed() < Duration::from_secs(12),
+                "timeout {step}, main {:?}, dummy {:?}",
+                a.client.as_ref().map(|c| (c.state(), c.map_name.as_str())),
+                a.dummy
+                    .as_ref()
+                    .map(|d| (d.client.state(), d.active, d.client.map_name.as_str()))
+            );
+            proxy.pump()?;
+            a.update_players(view)?;
+            proxy.pump()?;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+
+    fn server_redirect_pair(seven: bool, dummy_first: bool, control_dummy: bool) -> Result<()> {
+        let (_first, addr_a) = crate::test_server::start_with(&["sv_sixup 1"])?;
+        let (_second, addr_b) =
+            crate::test_server::start_with(&["sv_sixup 1", "sv_map LearnToPlay"])?;
+        let mut proxy = RedirectProxy::new(addr_a, seven)?;
+        let mut a = app();
+        let free = (0..2)
+            .map(|_| UdpSocket::bind("127.0.0.1:0"))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let main_port = free[0].local_addr()?.port();
+        let dummy_port = free[1].local_addr()?.port();
+        drop(free);
+        a.command("bindaddr 127.0.0.1")?;
+        a.command(&format!("cl_port {main_port}"))?;
+        a.command(&format!("cl_dummy_port {dummy_port}"))?;
+        let scheme = if seven { "tw-0.7+udp://" } else { "" };
+        a.command(&format!("connect {scheme}{}", proxy.addr()?))?;
+        poll_with_proxy(&mut a, &mut proxy, "main online on A", |a| {
+            a.client
+                .as_ref()
+                .is_some_and(|c| c.state() == State::Online && c.snapshots >= 3)
+        })?;
+        a.command("dummy_connect")?;
+        poll_with_proxy(&mut a, &mut proxy, "dummy online on A", |a| {
+            a.dummy
+                .as_ref()
+                .is_some_and(|d| d.client.state() == State::Online && d.client.snapshots >= 3)
+        })?;
+        if control_dummy {
+            a.command("cl_dummy 1")?;
+            assert!(a.dummy.as_ref().is_some_and(|d| d.active));
+        }
+        if dummy_first {
+            proxy.send_redirect(dummy_port, addr_b.port())?;
+            poll_with_proxy(&mut a, &mut proxy, "dummy disconnected on A", |a| {
+                a.dummy.is_none()
+            })?;
+            proxy.send_redirect(main_port, addr_b.port())?;
+        } else {
+            proxy.send_redirect(main_port, addr_b.port())?;
+            proxy.send_redirect(dummy_port, addr_b.port())?;
+        }
+        poll_with_proxy(&mut a, &mut proxy, "pair online on B", |a| {
+            a.client.as_ref().is_some_and(|c| {
+                c.state() == State::Online && c.map_name == "LearnToPlay" && c.snapshots >= 2
+            }) && a.dummy.as_ref().is_some_and(|d| {
+                d.client.state() == State::Online
+                    && d.active == control_dummy
+                    && d.client.snapshots >= 2
+            })
+        })?;
+        assert_eq!(a.client.as_ref().unwrap().local_port(), Some(main_port));
+        assert_eq!(
+            a.dummy.as_ref().unwrap().client.local_port(),
+            Some(dummy_port)
+        );
+        assert!(Arc::ptr_eq(
+            a.dummy.as_ref().unwrap().client.map.as_ref().unwrap(),
+            a.client.as_ref().unwrap().map.as_ref().unwrap()
+        ));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires two local DDNET_SERVER instances"]
+    fn server_redirect_transfers_dummy_pair_06() -> Result<()> {
+        server_redirect_pair(false, false, false)?;
+        server_redirect_pair(false, true, true)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires two local DDNET_SERVER instances with maps7"]
+    fn server_redirect_transfers_dummy_pair_07() -> Result<()> {
+        server_redirect_pair(true, false, true)?;
+        server_redirect_pair(true, true, false)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires two local DDNET_SERVER instances"]
+    fn dummy_only_server_redirect_disconnects_without_rejoining() -> Result<()> {
+        let (_first, addr_a) = crate::test_server::start_with(&["sv_sixup 1"])?;
+        let (_second, addr_b) =
+            crate::test_server::start_with(&["sv_sixup 1", "sv_map LearnToPlay"])?;
+        let mut proxy = RedirectProxy::new(addr_a, true)?;
+        let mut a = app();
+        a.command(&format!("connect tw-0.7+udp://{}", proxy.addr()?))?;
+        poll_with_proxy(&mut a, &mut proxy, "main online", |a| {
+            a.client
+                .as_ref()
+                .is_some_and(|c| c.state() == State::Online && c.snapshots >= 3)
+        })?;
+        a.command("dummy_connect")?;
+        poll_with_proxy(&mut a, &mut proxy, "dummy online", |a| {
+            a.dummy
+                .as_ref()
+                .is_some_and(|d| d.client.state() == State::Online && d.client.snapshots >= 3)
+        })?;
+        let dummy_port = a.dummy.as_ref().unwrap().client.local_port().unwrap();
+        proxy.send_redirect(dummy_port, addr_b.port())?;
+        poll_with_proxy(&mut a, &mut proxy, "dummy dropped", |a| a.dummy.is_none())?;
+        let view = View::new(Vec2::ZERO, 1., a.keys.size);
+        for _ in 0..20 {
+            proxy.pump()?;
+            a.update_players(view)?;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(a.dummy.is_none());
+        assert_eq!(a.client.as_ref().unwrap().state(), State::Online);
+        assert_eq!(a.client.as_ref().unwrap().map_name, "Tutorial");
+        Ok(())
     }
 }

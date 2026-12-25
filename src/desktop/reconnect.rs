@@ -61,9 +61,18 @@ impl App {
             .dummy
             .as_mut()
             .and_then(|d| d.client.take_server_transition());
+        let redirected_dummy = match main {
+            Some(ServerTransition::Redirect(peer)) => self
+                .dummy_redirect
+                .take()
+                .filter(|(target, _, at)| *target == peer && at.elapsed() < Duration::from_secs(5))
+                .map(|(_, active, _)| active),
+            _ => None,
+        };
         let restore = self
             .restore_dummy
-            .or_else(|| self.dummy.as_ref().map(|d| d.active));
+            .or_else(|| self.dummy.as_ref().map(|d| d.active))
+            .or(redirected_dummy);
         if let Some(change @ (ServerTransition::Reconnect | ServerTransition::Redirect(_))) = main {
             // Client has already opened the replacement socket. Drop all UI,
             // RCON and input state tied to the previous server.
@@ -115,6 +124,7 @@ impl App {
                 self.restore_dummy = None;
                 if active && !d.active {
                     std::mem::swap(&mut self.controls, &mut d.other);
+                    self.keys.swap_aim(&mut d.aim);
                     d.active = true;
                     self.keys.reset();
                 }

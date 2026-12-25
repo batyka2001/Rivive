@@ -404,7 +404,10 @@ mod tests {
     #[test]
     fn sparse_index_slice_and_u8_formatting() {
         let indices = [0, 5, 12, 23, 25, 31, 46, 47, 99];
-        assert_eq!(visible_indices(&indices, 10, [3, 2, 4, 3]), &[23, 25, 31, 46]);
+        assert_eq!(
+            visible_indices(&indices, 10, [3, 2, 4, 3]),
+            &[23, 25, 31, 46]
+        );
         assert_eq!(visible_indices(&indices, 10, [0, 0, 1, 1]), &[0]);
         assert!(visible_indices(&indices, 10, [0, 5, 2, 1]).is_empty());
         assert!(visible_indices(&[], 10, [0, 0, 10, 10]).is_empty());
