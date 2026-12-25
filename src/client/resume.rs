@@ -39,15 +39,20 @@ impl RetryReason {
 pub struct Resume {
     peer: SocketAddr,
     codes: [Uuid; 2],
+    pub(super) redirected: bool,
 }
 impl Resume {
     pub(super) fn new(peer: SocketAddr) -> Self {
         Self {
             peer,
+            redirected: false,
             codes: [Uuid::new_v4(), Uuid::new_v4()],
         }
     }
-    pub fn reconnect(&self, config: Config) -> Result<Client> {
+    pub fn reconnect(&self, mut config: Config) -> Result<Client> {
+        if self.redirected {
+            config.join.run_on_join.clear();
+        }
         let mut c = Client::connect(self.peer, config)?;
         c.resume.clone_from(self);
         Ok(c)
@@ -106,6 +111,9 @@ impl JoinSettings {
 impl Client {
     pub fn set_join_settings(&mut self, settings: &JoinSettings) {
         self.config.join.clone_from(settings);
+        if self.resume.redirected {
+            self.config.join.run_on_join.clear();
+        }
     }
     pub fn eye_wheel_allowed(&self) -> bool {
         self.config.join.eye_wheel

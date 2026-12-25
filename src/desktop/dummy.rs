@@ -169,6 +169,14 @@ impl Dummy {
         format!("{role}   ·   {name}   ·   {mode}")
     }
 
+    pub(super) fn reset_after_transition(&mut self) {
+        self.other = Controls::default();
+        self.active = false;
+        self.last_hit = None;
+        self.restore_weapon = None;
+        self.mode = Mode::Idle;
+    }
+
     fn stop_hammer(&mut self) {
         if let Some(weapon) = self.restore_weapon.take()
             && self.settings.restore != 0
@@ -331,6 +339,7 @@ impl App {
     }
 
     fn remove_dummy(&mut self, message: String) {
+        self.restore_dummy = None;
         self.remote.forget_pair();
         self.dummy_settings.release();
         if let Some(mut d) = self.dummy.take() {
@@ -435,6 +444,13 @@ impl App {
     }
 
     pub fn update_players(&mut self, view: View) -> Result<()> {
+        self.update_sockets(view)?;
+        self.process_transitions();
+        self.retry_dummy();
+        Ok(())
+    }
+
+    fn update_sockets(&mut self, view: View) -> Result<()> {
         self.sync_rcon();
         // Apply visibility before event decoding so suppressed lines also
         // suppress their sound. Contacts share storage until edited.
@@ -530,6 +546,10 @@ impl App {
         };
         let generations = (main.map_generation(), d.client.map_generation());
         primary.send(main)?;
+        if main.state() == State::Connecting {
+            // A fresh primary owns a different connection ID.
+            return Ok(());
+        }
         if !main.dummy_allowed() {
             self.remove_dummy(language(self.ru)("Dummy disconnected", "Dummy отключён").into());
             return Ok(());

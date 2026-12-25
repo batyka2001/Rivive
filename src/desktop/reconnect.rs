@@ -1,12 +1,12 @@
 use super::*;
-use rivive::{Resume, RetryReason};
+use rivive::{Resume, RetryReason, ServerTransition};
 
 pub(super) struct Pending {
     pub reason: RetryReason,
     pub at: Instant,
     ticket: Resume,
     password: String,
-    dummy: bool,
+    dummy: Option<bool>,
 }
 impl App {
     pub(super) fn connection_failed(&mut self, e: anyhow::Error) {
@@ -32,7 +32,9 @@ impl App {
                 at: Instant::now() + Duration::from_secs(delay),
                 ticket: self.client.as_ref()?.resume_ticket()?,
                 password: std::mem::take(&mut self.config.password),
-                dummy: self.restore_dummy || self.dummy.is_some(),
+                dummy: self
+                    .restore_dummy
+                    .or_else(|| self.dummy.as_ref().map(|d| d.active)),
             })
         });
         self.disconnect();
@@ -50,17 +52,77 @@ impl App {
         self.keys.reset();
         Ok(())
     }
-    pub(super) fn retry_dummy(&mut self) {
-        if self.restore_dummy
-            && self
-                .client
-                .as_ref()
-                .is_some_and(|c| c.state() == State::Online)
+    pub(super) fn process_transitions(&mut self) {
+        let main = self
+            .client
+            .as_mut()
+            .and_then(Client::take_server_transition);
+        let secondary = self
+            .dummy
+            .as_mut()
+            .and_then(|d| d.client.take_server_transition());
+        let restore = self
+            .restore_dummy
+            .or_else(|| self.dummy.as_ref().map(|d| d.active));
+        if let Some(change @ (ServerTransition::Reconnect | ServerTransition::Redirect(_))) = main {
+            // Client has already opened the replacement socket. Drop all UI,
+            // RCON and input state tied to the previous server.
+            let client = self.client.take();
+            let local = self.local.take();
+            let password = std::mem::take(&mut self.config.password);
+            self.disconnect();
+            self.client = client;
+            self.local = local;
+            self.restore_dummy = restore;
+            if let ServerTransition::Redirect(peer) = change {
+                self.address = if self.config.sixup {
+                    format!("tw-0.7+udp://{peer}")
+                } else {
+                    peer.to_string()
+                };
+            } else {
+                self.config.password = password;
+            }
+            self.keys.reset();
+            self.console
+                .print(format!("Connecting to {}", self.address));
+        } else if (main == Some(ServerTransition::MapReload) || secondary.is_some())
+            && let Some(d) = &mut self.dummy
         {
-            self.restore_dummy = false;
-            if self.dummy.is_none()
-                && let Err(e) = self.set_dummy_connection(true)
+            // No movement, camera or button latch may cross into a new world.
+            self.restore_dummy = restore;
+            self.remote.forget_pair();
+            self.dummy_settings.release();
+            if d.active || main.is_some() {
+                self.controls = Controls::default();
+                self.keys.reset();
+            }
+            d.reset_after_transition();
+        }
+    }
+
+    pub(super) fn retry_dummy(&mut self) {
+        let Some(active) = self.restore_dummy else {
+            return;
+        };
+        let Some(main) = self.client.as_ref().filter(|c| c.state() == State::Online) else {
+            return;
+        };
+        if let Some(d) = &mut self.dummy {
+            if d.client.state() == State::Online
+                && main.map_generation() == d.client.map_generation()
             {
+                self.restore_dummy = None;
+                if active && !d.active {
+                    std::mem::swap(&mut self.controls, &mut d.other);
+                    d.active = true;
+                    self.keys.reset();
+                }
+            }
+        } else {
+            self.last_dummy = None;
+            if let Err(e) = self.set_dummy_connection(true) {
+                self.restore_dummy = None;
                 self.notice = Some((e.to_string(), Instant::now()));
             }
         }

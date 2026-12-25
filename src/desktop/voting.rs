@@ -179,8 +179,12 @@ impl Panel {
         if self.motd {
             const N: usize = 16;
             let lines: Vec<_> = client
-                .motd
+                .map_description
                 .lines()
+                .chain(
+                    (!client.map_description.is_empty() && !client.motd.is_empty()).then_some(""),
+                )
+                .chain(client.motd.lines())
                 .flat_map(|line| chat::wrap(line, 752., |s| c.width(s, 18)))
                 .collect();
             self.offset = self
@@ -528,6 +532,7 @@ impl Panel {
                 if active { MINT } else { WHITE },
             );
         }
+        let loading = self.mode.is_none() && client.receiving_vote_options;
         if let Some(&(index, name)) = matches.get(self.row) {
             if button(
                 k,
@@ -549,6 +554,8 @@ impl Panel {
         } else {
             let empty = if self.mode.is_some() {
                 tr("No eligible teammates", "Нет подходящих игроков в команде")
+            } else if loading {
+                tr("Loading options…", "Загрузка вариантов…")
             } else {
                 tr("No options", "Нет вариантов")
             };
@@ -571,7 +578,11 @@ impl Panel {
                 "{} / {}     Tab   {}",
                 (self.row + 1).min(count),
                 count,
-                tr("Search / reason", "Поиск / причина")
+                if loading {
+                    tr("Loading options…", "Загрузка вариантов…")
+                } else {
+                    tr("Search / reason", "Поиск / причина")
+                }
             ),
             129.,
             626.,

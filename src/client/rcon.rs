@@ -19,6 +19,31 @@ pub struct Rcon {
     pub lines: VecDeque<String>,
 }
 impl Rcon {
+    fn add_map(&mut self, name: &str) {
+        let name = name.trim();
+        // Map names are suggested in the console. Exclude command separators.
+        if self.maps.len() < 65_536
+            && !name.is_empty()
+            && name.len() <= 128
+            && !name.contains([';', '"', '\\'])
+            && !name.chars().any(char::is_control)
+        {
+            self.maps.insert(name.to_owned());
+        }
+    }
+
+    pub(super) fn map_entry7(&mut self, add: bool, mut r: Reader<'_>) {
+        if self.authenticated
+            && let Ok(name) = r.string()
+            && r.0.is_empty()
+        {
+            if add {
+                self.add_map(name);
+            } else {
+                self.maps.remove(name.trim());
+            }
+        }
+    }
     pub(super) fn group(&mut self, kind: Uuid, mut r: Reader<'_>) -> Result<()> {
         if !self.authenticated {
             return Ok(());
@@ -33,15 +58,7 @@ impl Rcon {
             MAP_END => self.expected_maps = None,
             MAP_ADD => {
                 while !r.0.is_empty() && self.maps.len() < 65_536 {
-                    let name = r.string()?.trim();
-                    // Names are suggested in the console, so exclude command separators.
-                    if !name.is_empty()
-                        && name.len() <= 128
-                        && !name.contains([';', '"', '\\'])
-                        && !name.chars().any(char::is_control)
-                    {
-                        self.maps.insert(name.to_owned());
-                    }
+                    self.add_map(r.string()?);
                 }
             }
             _ => {}
@@ -128,6 +145,41 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_map_list_is_guarded_and_removes_only_the_named_entry() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let mut c = Client::connect(
+            socket.local_addr()?,
+            Config {
+                sixup: true,
+                ..Default::default()
+            },
+        )?;
+        let mut send = |id, vital, text: &str| -> Result<()> {
+            let data = Message::system(id).string(text);
+            for m in c
+                .sixup
+                .as_mut()
+                .unwrap()
+                .packet(&data.0, vital)?
+                .into_iter()
+                .flatten()
+            {
+                c.message(vital, Reader(&m.0))?;
+            }
+            Ok(())
+        };
+        send(29, true, "before auth")?;
+        send(11, true, "")?;
+        send(29, false, "unreliable")?;
+        send(29, true, "map;bad")?;
+        send(29, true, "Sunny Side Up")?;
+        send(29, true, "ctf1")?;
+        send(30, true, "ctf1")?;
+        assert_eq!(c.rcon.maps, BTreeSet::from(["Sunny Side Up".into()]));
+        Ok(())
+    }
+
     #[test]
     fn command_list_is_scoped_to_remote_session() -> Result<()> {
         let mut rcon = Rcon::default();

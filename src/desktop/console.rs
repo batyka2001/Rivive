@@ -1385,6 +1385,10 @@ impl App {
                     info.name, info.game_type, info.version, info.map, info.max_clients
                 );
                 self.console.print(line);
+                let description = self.active_client().map_description.clone();
+                for line in description.lines() {
+                    self.console.print(line);
+                }
                 if let Some(rules) = self.active_client().server_settings7() {
                     self.console.print(format!(
                         "0.7    player slots {}    team lock {}    auto balance {}",
@@ -1709,7 +1713,11 @@ impl App {
                 ensure!(self.client.is_some(), "Not connected");
                 let c = self.active_client();
                 let lines: Vec<String> = if name == "motd" {
-                    c.motd.lines().map(String::from).collect()
+                    c.map_description
+                        .lines()
+                        .chain(c.motd.lines())
+                        .map(String::from)
+                        .collect()
                 } else {
                     let search = arg.to_lowercase();
                     c.vote_options
@@ -1720,7 +1728,10 @@ impl App {
                         .map(|(i, v)| format!("{}   {v}", i + 1))
                         .collect()
                 };
-                if lines.is_empty() {
+                if name == "votes" && c.receiving_vote_options {
+                    self.console
+                        .print(tr("Loading options…", "Загрузка вариантов…"));
+                } else if lines.is_empty() {
                     self.console.print(tr("No entries", "Нет записей"));
                 }
                 for line in lines {
@@ -2525,13 +2536,21 @@ mod tests {
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn dummy_stays_on_shared_map_after_change_and_reload() -> Result<()> {
-        let (server, addr) = crate::test_server::start()?;
+        for sixup in [false, true] {
+            check_map_reload(sixup)?;
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    fn check_map_reload(sixup: bool) -> Result<()> {
+        let (server, addr) = crate::test_server::start_with(&["sv_sixup 1"])?;
         let mut app = app();
         app.config.maps = None;
         app.config.cache = None;
         app.config.visuals = true;
         app.keys.focused = true;
-        app.command(&format!("connect {addr}"))?;
+        let prefix = if sixup { "tw-0.7+udp://" } else { "" };
+        app.command(&format!("connect {prefix}{addr}"))?;
         let view = View::new(Vec2::ZERO, 1., app.keys.size);
         let poll = |app: &mut App, epoch: u64, both: bool| -> Result<()> {
             let start = Instant::now();

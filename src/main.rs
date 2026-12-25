@@ -240,6 +240,11 @@ fn main() -> Result<()> {
     println!("Connecting to {addr}");
     loop {
         client.update(&Input::default())?;
+        if let Some(change) = client.take_server_transition() {
+            println!("Server transition {change:?}");
+            last = Instant::now();
+            count = 0;
+        }
         if client.state() != state {
             state = client.state();
             println!("{state:?} {}", client.map_name);

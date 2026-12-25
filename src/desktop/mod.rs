@@ -446,7 +446,8 @@ struct App {
     save_ghost: bool,
     ghost_alpha: u8,
     pending: Option<reconnect::Pending>,
-    restore_dummy: bool,
+    // Some(active) until the secondary socket has joined the new world.
+    restore_dummy: Option<bool>,
     reconnect_timeout: u64,
     reconnect_full: u64,
     replay_job: Option<rivive::ReplayJob>,
@@ -533,7 +534,7 @@ impl App {
             save_ghost: true,
             ghost_alpha: 40,
             pending: None,
-            restore_dummy: false,
+            restore_dummy: None,
             reconnect_full: 5,
             reconnect_timeout: 120,
             replay_job: None,
@@ -591,7 +592,7 @@ impl App {
         self.local = None;
         self.library = None;
         self.pending = None;
-        self.restore_dummy = false;
+        self.restore_dummy = None;
         self.error.clear();
         self.selected = false;
         self.controls = Controls::default();
@@ -622,7 +623,7 @@ impl App {
         self.ghost_panel = Default::default();
         self.voting = Default::default();
         self.pending = None;
-        self.restore_dummy = false;
+        self.restore_dummy = None;
         if self.remote.open {
             self.keys.console_open = false;
         }
@@ -718,7 +719,6 @@ impl App {
             self.sync_view(renderer.canvas.size)?;
         }
         self.process_server_text();
-        self.retry_dummy();
         self.round_report(Instant::now());
         let c = self.client.as_mut().unwrap();
         if let Some(error) = c.recording_error.take() {

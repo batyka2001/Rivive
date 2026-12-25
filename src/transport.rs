@@ -340,6 +340,14 @@ impl Transport {
         self.send_wire(msg, vital)
     }
 
+    pub fn command7(&mut self, name: &str, args: &str) -> Result<()> {
+        ensure!(
+            self.local_token.is_some(),
+            "chat command requires a 0.7 connection"
+        );
+        self.send_wire(Message::game(39).string(name).string(args), true)
+    }
+
     pub fn whisper7(&mut self, target: i32, text: &str) -> Result<()> {
         ensure!(
             self.local_token.is_some(),
@@ -420,6 +428,33 @@ impl Transport {
             ..self.stats
         }
     }
+    #[cfg(test)]
+    pub(crate) fn loopback_messages(
+        &mut self,
+        peer: &UdpSocket,
+        messages: &[(Option<u16>, Message)],
+    ) -> Result<()> {
+        assert!(peer.local_addr()?.ip().is_loopback());
+        assert_eq!(peer.local_addr()?, self.socket.peer_addr()?);
+        self.online = true;
+        self.token = Some([20, 13, 42, 57]);
+        let seven = self.local_token.is_some();
+        let data = messages
+            .iter()
+            .flat_map(|(seq, m)| chunk(&m.0, *seq, false, seven))
+            .collect();
+        let packet = encode(
+            0,
+            0,
+            messages.len() as u8,
+            data,
+            self.local_token.or(self.token),
+            seven,
+        );
+        peer.send_to(&packet, self.socket.local_addr()?)?;
+        Ok(())
+    }
+
     pub fn poll(&mut self) -> Result<Vec<Event>> {
         let mut events = Vec::new();
         let mut bytes = [0; 1401];
@@ -565,6 +600,22 @@ mod tests {
         c.online = true;
         c.token = Some([20, 13, 42, 57]);
         Ok((peer, c))
+    }
+
+    #[test]
+    fn native_chat_command_has_two_strings_and_a_reliable_sequence() -> Result<()> {
+        let (peer, mut c) = pair(true)?;
+        peer.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let mut bytes = [0u8; 1500];
+        peer.recv_from(&mut bytes)?; // connection request
+        c.command7("team", "17")?;
+        let n = peer.recv_from(&mut bytes)?.0;
+        let p = parse(&bytes[..n], None, c.token)?;
+        assert_eq!(
+            p.chunks,
+            [(Some(1), Message::game(39).string("team").string("17").0)]
+        );
+        Ok(())
     }
 
     #[test]

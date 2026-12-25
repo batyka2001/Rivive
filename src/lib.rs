@@ -24,7 +24,7 @@ mod transport;
 pub use client::{
     Chat, ChatLine, Client, Config, Effect, ImportantAlert, Input, JoinSettings, Notice,
     PlaybackInfo, PlayerStats, PlayerVote, Race, Rcon, RenderPose, ReplayJob, Resume, RetryReason,
-    ServerText, SoundEvent, Split, State, TeamSave, TeeColors, ViewInfo, Vote,
+    ServerText, ServerTransition, SoundEvent, Split, State, TeamSave, TeeColors, ViewInfo, Vote,
 };
 pub use physics::{BeamFrame, HookPath, Pose, PredictionOptions, Projectile};
 pub use transport::{ConnectionSettings, NetworkStats};

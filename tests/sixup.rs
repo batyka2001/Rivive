@@ -580,3 +580,102 @@ fn seven_live_server_settings_and_dummy_votes() -> Result<()> {
     assert_eq!(main.kick_minimum_unmet(), None);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires original DDNet server with maps7, FIFO and loopback UDP"]
+fn seven_vote_batches_finish_and_reset_on_reload() -> Result<()> {
+    let (server, addr) = support::start_with(&["sv_sixup 1", "sv_send_votes_per_tick 1"])?;
+    let options = (0..60)
+        .map(|i| format!("add_vote Option-{i} \"say {i}\"\n"))
+        .collect::<String>();
+    fs::write(server.1.join("test.fifo"), options)?;
+    let mut c = Client::connect(
+        addr,
+        Config {
+            sixup: true,
+            cache: None,
+            ..Default::default()
+        },
+    )?;
+    for generation in 1..=2 {
+        let start = Instant::now();
+        let mut started = false;
+        loop {
+            c.update(&Input::default())?;
+            if c.map_generation() == generation {
+                started |= c.receiving_vote_options && !c.vote_options.is_empty();
+                if c.vote_options.len() == 61 && !c.receiving_vote_options {
+                    break;
+                }
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(10),
+                "generation {generation}, count {}, receiving {}",
+                c.vote_options.len(),
+                c.receiving_vote_options
+            );
+            sleep(Duration::from_millis(2));
+        }
+        assert!(started);
+        assert_eq!(
+            c.vote_options
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            61
+        );
+        if generation == 1 {
+            fs::write(server.1.join("test.fifo"), "reload\n")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires original DDNet server with maps7 and FIFO"]
+fn seven_registered_chat_commands() -> Result<()> {
+    let (_server, addr) = support::start_with(&[
+        "sv_sixup 1",
+        "sv_map LearnToPlay",
+        "sv_team 1",
+        "sv_team_change_delay 0",
+    ])?;
+    let mut client = Client::connect(
+        addr,
+        Config {
+            sixup: true,
+            cache: None,
+            ..Default::default()
+        },
+    )?;
+    let start = Instant::now();
+    let cid = loop {
+        client.update(&Input::default())?;
+        if client.chat.commands.contains_key("team")
+            && let Some(s) = client.snapshot()
+            && let Some(id) = s.local_id()
+            && s.get(9, id).is_some()
+        {
+            break id;
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(10),
+            "missing player or /team"
+        );
+        sleep(Duration::from_millis(2));
+    };
+    for team in [17, 0] {
+        client.say(&format!("/team {team}"), false)?;
+        let start = Instant::now();
+        while client.race_team(cid) != Some(team) {
+            client.update(&Input::default())?;
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "0.7 /team {team} failed: {:?}",
+                client.messages
+            );
+            sleep(Duration::from_millis(2));
+        }
+    }
+    Ok(())
+}

@@ -222,7 +222,7 @@ impl Session {
         }
         if h & 1 != 0 {
             return Ok(Some(match id {
-                2 | 3 => Message(data.to_vec()),
+                2 | 3 | 29 | 30 => Message(data.to_vec()),
                 5..=10 => Message::system(id - 1).bytes(r.0),
                 11 | 12 => Message::system(10)
                     .int(i32::from(id == 11))

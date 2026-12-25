@@ -8,6 +8,9 @@ const TIME: Uuid = uuid!("5dde8b3c-6f6f-37ac-a72a-bb341fe76de5");
 const RECORD: Uuid = uuid!("804f149f-9b53-3b0a-897f-59663a1c4eb9");
 const FINISH: Uuid = uuid!("c915ba68-0a49-3324-915a-7a6220cecf33");
 const TEAM_KILL: Uuid = uuid!("ee610b6f-909f-311e-93f7-11a95f55a086");
+const MAP_INFO: Uuid = uuid!("da46b81d-a060-30c3-9abb-dd2945e8edb4");
+const VOTE_START: Uuid = uuid!("969d127c-b768-390d-8879-6104993769fa");
+const VOTE_END: Uuid = uuid!("4f096765-39b1-3766-82dc-61b20ccf589a");
 const YOUR_VOTE: Uuid = uuid!("bfd7f0fc-16d5-3e10-8015-a78380f13870");
 
 #[derive(Debug)]
@@ -185,6 +188,11 @@ impl Client {
         self.snapshot()
             .map_or_else(|| format!("#{id}"), |s| s.name(id))
     }
+    pub(super) fn reset_map_info(&mut self) {
+        self.map_description.clear();
+        self.vote_options.clear();
+        self.receiving_vote_options = false;
+    }
     pub(super) fn game_event(&mut self, id: i32, mut r: Reader<'_>) -> Result<()> {
         let kind = match id {
             0 => Uuid::from_slice(r.take(16)?)?,
@@ -226,6 +234,7 @@ impl Client {
             }
             11 => {
                 self.vote_options.clear();
+                self.receiving_vote_options = false;
                 return Ok(());
             }
             12 | 13 => {
@@ -337,6 +346,21 @@ impl Client {
                     self.race.push(self.event_time(), Notice::TeamKill(team));
                 }
             }
+            MAP_INFO => {
+                if let Ok(description) = r.string() {
+                    let end = description.floor_char_boundary(511);
+                    self.map_description = description[..end]
+                        .chars()
+                        .filter(|ch| !ch.is_control() || *ch == '\n')
+                        .collect();
+                }
+            }
+            VOTE_START if r.0.is_empty() => {
+                // Starts a complete list at offset zero, including after a refresh.
+                self.vote_options.clear();
+                self.receiving_vote_options = true;
+            }
+            VOTE_END if r.0.is_empty() => self.receiving_vote_options = false,
             YOUR_VOTE => {
                 let choice = r.int()?;
                 if let Some(v) = &mut self.vote {
@@ -418,6 +442,59 @@ mod tests {
         assert_eq!(client.map_sounds().count(), 0);
         Ok(())
     }
+    #[test]
+    fn map_description_and_vote_batches_follow_world_lifetime() -> Result<()> {
+        for sixup in [false, true] {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+            let mut c = Client::connect(
+                socket.local_addr()?,
+                Config {
+                    sixup,
+                    ..Default::default()
+                },
+            )?;
+            let ext = |id: Uuid| Message::game(0).bytes(id.as_bytes());
+            let feed = |c: &mut Client, vital, packet: Message| -> Result<()> {
+                if let Some(session) = &mut c.sixup {
+                    for m in session.packet(&packet.0, vital)?.into_iter().flatten() {
+                        c.message(vital, Reader(&m.0))?;
+                    }
+                } else {
+                    c.message(vital, Reader(&packet.0))?;
+                }
+                Ok(())
+            };
+            feed(&mut c, true, ext(MAP_INFO).string("Map\nАвтор"))?;
+            feed(&mut c, true, ext(MAP_INFO).bytes(b"truncated"))?;
+            feed(&mut c, false, ext(MAP_INFO).string("ignored"))?;
+            assert_eq!(c.map_description, "Map\nАвтор");
+            feed(&mut c, true, ext(MAP_INFO).string(&"я".repeat(300)))?;
+            assert_eq!(c.map_description.len(), 510);
+            for _ in 0..2 {
+                feed(&mut c, true, ext(VOTE_START))?;
+                feed(
+                    &mut c,
+                    true,
+                    Message::game(12).int(2).string("First").string("Second"),
+                )?;
+                feed(&mut c, false, ext(VOTE_END))?;
+                assert!(c.receiving_vote_options);
+                feed(&mut c, true, Message::game(13).string("Third"))?;
+                feed(&mut c, true, ext(VOTE_END))?;
+                assert!(!c.receiving_vote_options);
+                assert_eq!(c.vote_options, ["First", "Second", "Third"]);
+            }
+            feed(&mut c, true, ext(VOTE_START))?;
+            c.reset_map_info();
+            assert!(
+                c.vote_options.is_empty()
+                    && c.map_description.is_empty()
+                    && !c.receiving_vote_options
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn extended_and_legacy_events() -> Result<()> {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;

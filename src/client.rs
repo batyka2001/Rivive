@@ -23,6 +23,8 @@ mod resume;
 mod saves;
 pub use saves::TeamSave;
 mod stats;
+mod transition;
+pub use transition::ServerTransition;
 mod view;
 mod weapon_feedback;
 mod weapon_switch;
@@ -357,6 +359,8 @@ pub struct Client {
     allow_dummy: bool,
     map_key: Option<(MapId, Option<[u8; 32]>)>,
     map_generation: u64,
+    transition: Option<ServerTransition>,
+    reload_pending: bool,
     race_start_tick: Option<i32>,
     net: demos::Link,
     last_view: Option<(ViewInfo, Instant)>,
@@ -404,6 +408,8 @@ pub struct Client {
     pub messages: VecDeque<ChatLine>,
     pub vote: Option<Vote>,
     pub vote_options: Vec<String>,
+    pub receiving_vote_options: bool,
+    pub map_description: String,
     pub motd: String,
     pub rcon: Rcon,
     pub race: Race,
@@ -465,6 +471,8 @@ impl Client {
             allow_dummy: true,
             map_key: None,
             map_generation: 0,
+            transition: None,
+            reload_pending: false,
             race_start_tick: None,
             config,
             state: State::Connecting,
@@ -501,6 +509,8 @@ impl Client {
             messages: VecDeque::new(),
             vote: None,
             vote_options: vec![],
+            receiving_vote_options: false,
+            map_description: String::new(),
             motd: String::new(),
             server_text: VecDeque::new(),
             rcon: Rcon::default(),
@@ -829,6 +839,22 @@ impl Client {
             self.state == State::Online && !s.is_empty() && s.len() <= 255 && !s.contains('\0'),
             "invalid chat message"
         );
+        if self.sixup.is_some()
+            && !team
+            && let Some(line) = s.strip_prefix('/')
+        {
+            let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+            // Only dispatch commands registered by this server. DDNet also
+            // supports chat-only aliases and /mc sequences on the legacy path.
+            if self.chat.commands.contains_key(name) {
+                return self
+                    .net
+                    .0
+                    .as_mut()
+                    .context("offline demo")?
+                    .command7(name, args);
+            }
+        }
         self.net
             .send(Message::game(17).int(team.into()).string(s), true)
     }
@@ -972,6 +998,11 @@ impl Client {
                 }
                 Event::Closed(reason) => return Err(RetryReason::closed(&reason)),
                 Event::Message { vital, data } => {
+                    // Both protocols use the same extended system message header.
+                    if vital && self.handle_transition(&data)? {
+                        // Remaining events belong to the previous socket.
+                        return Ok(());
+                    }
                     let messages = if let Some(session) = &mut self.sixup {
                         if data.first() == Some(&9) {
                             if vital {
@@ -1222,6 +1253,9 @@ impl Client {
         let result = self.automatic.finish(self.config.auto_demo_max);
         self.automatic = Default::default();
         self.auto_result(result);
+        if std::mem::take(&mut self.reload_pending) {
+            self.transition = Some(ServerTransition::MapReload);
+        }
         self.map_generation = self.map_generation.wrapping_add(1);
         self.race_start_tick = None;
         self.map_key = Some((id.clone(), sha));
@@ -1253,7 +1287,7 @@ impl Client {
         self.prediction.take();
         self.teams.fill(0);
         self.profile_unlock = 0;
-        self.vote_options.clear();
+        self.reset_map_info();
         self.race = Race::default();
         self.motd.clear();
         self.server_text.clear();
@@ -1521,6 +1555,9 @@ impl Client {
                 kind if vital && !self.is_dummy => self.rcon.group(kind, r)?,
                 _ => {}
             },
+            29 | 30 if vital && self.sixup.is_some() && !self.is_dummy => {
+                self.rcon.map_entry7(id == 29, r);
+            }
             2 if vital => {
                 let name = r.string()?;
                 let id = MapId::parse(name, &mut r)?;

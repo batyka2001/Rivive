@@ -376,7 +376,7 @@ impl Client {
         self.alert = None;
         self.broadcast = None;
         self.vote = None;
-        self.vote_options.clear();
+        self.reset_map_info();
         self.race = Race::default();
         self.advance_demo(true)?;
         self.sounds.clear();

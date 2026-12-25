@@ -239,6 +239,9 @@ fn vanilla_ctf_settings_chat_and_teams() -> Result<()> {
     }
     c.rcon_auth("", &key)?;
     until(&mut c, Some(&mut d), "RCON", |c| c.rcon.authenticated)?;
+    until(&mut c, Some(&mut d), "RCON map list", |c| {
+        c.rcon.maps.contains("ctf1")
+    })?;
     c.rcon_command("lock_teams")?;
     until(&mut c, Some(&mut d), "team lock", |c| {
         c.server_settings7().is_some_and(|s| s.team_lock)
