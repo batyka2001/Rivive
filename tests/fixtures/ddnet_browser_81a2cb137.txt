@@ -1,0 +1,155 @@
+D Zulu X DDRace 0 0 0 0
+D Beta Z DM 3 25 2 1
+D Alpha Y DM 5 99 0 0
+D Kilo Z CTF 9 100 2 1
+D Beta Y Race 3 101 1 0
+D Echo X CTF 3 199 0 1
+D Oscar X Race 12 200 1 0
+D Echo Y DM 0 999 0 1
+D Beta Z DM 3 25 2 1
+S 0 0 2 1 4 8 5 7 3 6 0
+S 0 1 0 6 3 5 7 1 4 8 2
+S 0 2 0 6 3 5 7 1 4 8 2
+S 1 0 0 1 8 2 3 4 5 6 7
+S 1 1 7 6 5 4 3 2 1 8 0
+S 1 2 2 1 8 3 4 5 6 0 7
+S 2 0 0 5 6 2 4 7 1 3 8
+S 2 1 1 3 8 2 4 7 0 5 6
+S 2 2 1 3 8 2 4 7 0 5 6
+S 3 0 3 5 0 1 2 7 8 4 6
+S 3 1 4 6 1 2 7 8 0 3 5
+S 3 2 4 6 1 2 7 8 0 3 5
+S 4 0 6 3 2 1 4 5 8 0 7
+S 4 1 0 7 1 4 5 8 2 3 6
+S 4 2 2 1 8 3 4 5 6 0 7
+S 5 0 3 1 8 6 4 2 5 0 7
+S 5 1 0 7 5 2 4 6 1 8 3
+S 5 2 0 7 5 2 4 6 1 8 3
+S 6 0 7 5 3 1 8 0 6 4 2
+S 6 1 2 4 6 0 1 8 3 5 7
+S 6 2 2 4 6 0 1 8 3 5 7
+E af af 99
+E af as:cn 199
+E af as:jp 199
+E af eu:de 199
+E af na 199
+E af oc 199
+E af sa 199
+E af an 999
+E af unknown 999
+E af eu 199
+E af as:cn:hk 199
+E as:cn af 199
+E as:cn as:cn 99
+E as:cn as:jp 199
+E as:cn eu:de 199
+E as:cn na 199
+E as:cn oc 199
+E as:cn sa 199
+E as:cn an 999
+E as:cn unknown 999
+E as:cn eu 199
+E as:cn as:cn:hk 99
+E as:jp af 199
+E as:jp as:cn 199
+E as:jp as:jp 99
+E as:jp eu:de 199
+E as:jp na 199
+E as:jp oc 199
+E as:jp sa 199
+E as:jp an 999
+E as:jp unknown 999
+E as:jp eu 199
+E as:jp as:cn:hk 199
+E eu:de af 199
+E eu:de as:cn 199
+E eu:de as:jp 199
+E eu:de eu:de 99
+E eu:de na 199
+E eu:de oc 199
+E eu:de sa 199
+E eu:de an 999
+E eu:de unknown 999
+E eu:de eu 99
+E eu:de as:cn:hk 199
+E na af 199
+E na as:cn 199
+E na as:jp 199
+E na eu:de 199
+E na na 99
+E na oc 199
+E na sa 199
+E na an 999
+E na unknown 999
+E na eu 199
+E na as:cn:hk 199
+E oc af 199
+E oc as:cn 199
+E oc as:jp 199
+E oc eu:de 199
+E oc na 199
+E oc oc 99
+E oc sa 199
+E oc an 999
+E oc unknown 999
+E oc eu 199
+E oc as:cn:hk 199
+E sa af 199
+E sa as:cn 199
+E sa as:jp 199
+E sa eu:de 199
+E sa na 199
+E sa oc 199
+E sa sa 99
+E sa an 999
+E sa unknown 999
+E sa eu 199
+E sa as:cn:hk 199
+E an af 999
+E an as:cn 999
+E an as:jp 999
+E an eu:de 999
+E an na 999
+E an oc 999
+E an sa 999
+E an an 999
+E an unknown 999
+E an eu 999
+E an as:cn:hk 999
+E unknown af 999
+E unknown as:cn 999
+E unknown as:jp 999
+E unknown eu:de 999
+E unknown na 999
+E unknown oc 999
+E unknown sa 999
+E unknown an 999
+E unknown unknown 999
+E unknown eu 999
+E unknown as:cn:hk 999
+E eu af 199
+E eu as:cn 199
+E eu as:jp 199
+E eu eu:de 99
+E eu na 199
+E eu oc 199
+E eu sa 199
+E eu an 999
+E eu unknown 999
+E eu eu 99
+E eu as:cn:hk 199
+E as:cn:hk af 199
+E as:cn:hk as:cn 99
+E as:cn:hk as:jp 199
+E as:cn:hk eu:de 199
+E as:cn:hk na 199
+E as:cn:hk oc 199
+E as:cn:hk sa 199
+E as:cn:hk an 999
+E as:cn:hk unknown 999
+E as:cn:hk eu 199
+E as:cn:hk as:cn:hk 99
+F 0 0 5
+F 0 1 3
+F 1 0 2
+F 1 1 1

@@ -1,0 +1,4 @@
+# Данные для тестов
+
+- `Tutorial.map` — неизменённая [версия для 0.7](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/data/maps7/Tutorial.map) из DDNet 20.4. Авторы карты — unique2 и Alisa. Лицензия [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). SHA-256 карты совпадает с заголовком записи `ddnet7_81a2cb137.demo`. В самой записи карта отсутствует, чтобы тесты проверяли поиск и проверку локального файла.
+- `RiviveTestCJK.otf` — тестовое подмножество первой гарнитуры из [SourceHanSans.ttc](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/data/fonts/SourceHanSans.ttc). Copyright 2014–2019 Adobe. Используется по [SIL Open Font License 1.1](../../LICENSE.txt). С помощью FontTools сохранены пять знаков 中文名あ한 и изменено имя гарнитуры. Этот файл нужен только тесту растеризации.

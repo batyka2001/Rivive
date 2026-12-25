@@ -1,0 +1,10 @@
+* text=auto
+*.rs text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.demo binary
+*.map binary
+*.otf binary
+*.pcm binary
+*.png binary
+*.ttf binary

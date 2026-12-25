@@ -1,0 +1,19 @@
+# Cargo build outputs and locally installed clients
+/target/
+/rivive
+/rivive.new
+/rivive.exe
+/Rivive.exe
+/Rivive-*-Windows-*.zip
+
+# Local configuration, credentials and recordings
+/.env
+/.env.*
+/settings*.cfg
+/autoexec*.cfg
+/demos/
+/screenshots/
+/logs/
+*.log
+__pycache__/
+*.pyc
