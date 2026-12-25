@@ -1554,6 +1554,11 @@ impl Client {
                         self.net.send(reply, true)?;
                     }
                 }
+                extensions::CHECKSUM_REQUEST if self.playback.is_none() => {
+                    if let Some(reply) = extensions::checksum_reply(r.0) {
+                        self.net.send(reply, true)?;
+                    }
+                }
                 RCON_TYPE if vital => {
                     self.rcon.username_required = r.int()? & 1 != 0;
                 }
