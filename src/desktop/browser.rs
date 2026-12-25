@@ -3,6 +3,8 @@ mod favorites;
 mod filters;
 mod icons;
 mod latency;
+mod masters;
+use masters::fetch_from;
 mod ordering;
 mod pages;
 mod ranks;
@@ -291,35 +293,6 @@ fn fetch() -> Result<Vec<Entry>> {
 fn master_url(index: u8) -> String {
     format!("https://master{index}.ddnet.org/ddnet/15/servers.json")
 }
-fn fetch_from(preferred: u8) -> Result<(Vec<Entry>, u8)> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
-        .timeout_connect(Duration::from_secs(3))
-        .build();
-    let mut error = String::new();
-    let mut order = [1, 2, 3, 4];
-    if let Some(i) = order.iter().position(|&n| n == preferred) {
-        order[..=i].rotate_right(1);
-    }
-    for n in order {
-        let url = master_url(n);
-        let request = || -> Result<_> {
-            let response = agent.get(&url).call()?;
-            let mut data = Vec::new();
-            response
-                .into_reader()
-                .take(16 * 1024 * 1024)
-                .read_to_end(&mut data)?;
-            parse(&data)
-        };
-        match request() {
-            Ok(list) => return Ok((list, n)),
-            Err(e) => error = e.to_string(),
-        }
-    }
-    bail!("Server list unavailable: {error}")
-}
-
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     #[default]
