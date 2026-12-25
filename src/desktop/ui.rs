@@ -14,15 +14,7 @@ pub fn center(canvas: &Canvas, s: &str, x: f32, y: f32, size: u16, c: Color) {
     text(canvas, s, x - canvas.width(s, size) / 2., y, size, c);
 }
 pub fn fit(canvas: &Canvas, s: &str, width: f32, size: u16) -> String {
-    let mut line = s.chars().take(128).collect::<String>();
-    if canvas.width(&line, size) <= width {
-        return line;
-    }
-    while !line.is_empty() && canvas.width(&line, size) > width - 20. {
-        line.pop();
-    }
-    line.push('…');
-    line
+    canvas.fit(s, width, size)
 }
 pub(super) fn checkbox(c: &Canvas, center: Vec2, half: f32, checked: bool) {
     let Vec2 { x, y } = center;
