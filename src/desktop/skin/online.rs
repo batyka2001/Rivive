@@ -230,41 +230,91 @@ fn trim(dir: &Path) -> Result<()> {
         if size <= MAX_CACHE {
             break;
         }
-        if fs::remove_file(path).is_ok() {
+        if fs::remove_file(&path).is_ok() {
+            let _ = fs::remove_file(path.with_extension("http"));
             size -= len;
         }
     }
     Ok(())
 }
+// Bind validators to the actual PNG. Interrupted writes and older caches
+// without metadata simply cause one unconditional GET.
+fn validators(path: &Path, bytes: &[u8]) -> Option<Value> {
+    let path = path.with_extension("http");
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 4096 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (v["sha256"] == format!("{:x}", Sha256::digest(bytes))).then_some(v)
+}
+
+fn header(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && value.bytes().all(|c| (32..127).contains(&c))
+}
+
 fn fetch(
     agent: &ureq::Agent,
     url: &Url,
     dir: Option<&Path>,
     http: bool,
-) -> Result<image::RgbaImage> {
+    mut publish: impl FnMut(image::RgbaImage),
+) -> Result<()> {
     let path = dir.map(|d| cache_path(d, url));
+    let mut request = agent.get(url.as_str());
+    let mut conditional = false;
     if let Some(p) = &path
         && fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES)
         && let Ok(bytes) = fs::read(p)
         && let Ok(img) = decode(&bytes)
     {
-        return Ok(img);
+        publish(img);
+        if !http {
+            return Ok(());
+        }
+        if let Some(v) = validators(p, &bytes) {
+            for (key, name) in [("etag", "If-None-Match"), ("modified", "If-Modified-Since")] {
+                if let Some(value) = v[key].as_str().filter(|v| header(v)) {
+                    request = request.set(name, value);
+                    conditional = true;
+                }
+            }
+        }
     }
     ensure!(http, "offline");
-    let resp = agent.get(url.as_str()).call()?;
+    let resp = request.call()?;
+    if conditional && resp.status() == 304 {
+        return Ok(());
+    }
     ensure!(resp.status() == 200, "unexpected skin HTTP status");
+    let etag = resp.header("ETag").filter(|v| header(v)).map(str::to_owned);
+    let modified = resp
+        .header("Last-Modified")
+        .filter(|v| header(v))
+        .map(str::to_owned);
     let mut bytes = Vec::new();
     resp.into_reader()
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
-    let pixels = decode(&bytes)?;
+    publish(decode(&bytes)?);
     if let Some(path) = path
         && rivive::store_cache_file(&path, &bytes).is_ok()
-        && let Some(parent) = path.parent()
     {
-        let _ = trim(parent);
+        let sidecar = path.with_extension("http");
+        if etag.is_some() || modified.is_some() {
+            let v = json!({
+                "sha256": format!("{:x}", Sha256::digest(&bytes)),
+                "etag": etag, "modified": modified,
+            });
+            let _ = rivive::store_cache_file(&sidecar, v.to_string().as_bytes());
+        } else {
+            let _ = fs::remove_file(sidecar);
+        }
+        if let Some(parent) = path.parent() {
+            let _ = trim(parent);
+        }
     }
-    Ok(pixels)
+    Ok(())
 }
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
@@ -277,7 +327,7 @@ fn agent() -> ureq::Agent {
 type Pixels = (image::RgbaImage, image::RgbaImage);
 struct Job {
     name: String,
-    result: mpsc::Receiver<Option<Pixels>>,
+    result: mpsc::Receiver<Pixels>,
     generation: u64,
 }
 #[derive(Default)]
@@ -310,14 +360,11 @@ impl Downloads {
         thread::Builder::new()
             .name("skin-download".into())
             .spawn(move || {
-                let result = fetch(&agent, &url, dir.as_deref(), http)
-                    .ok()
-                    .map(|pixels| {
-                        let mut custom = pixels.clone();
-                        grayscale(&mut custom);
-                        (pixels, custom)
-                    });
-                let _ = send.send(result);
+                let _ = fetch(&agent, &url, dir.as_deref(), http, |pixels| {
+                    let mut custom = pixels.clone();
+                    grayscale(&mut custom);
+                    let _ = send.send((pixels, custom));
+                });
             })?;
         self.jobs.push(Job {
             name,
@@ -328,39 +375,43 @@ impl Downloads {
     }
     fn poll(&mut self, canvas: &Canvas, now: Instant, capacity: usize) {
         for i in (0..self.jobs.len()).rev() {
-            let pixels = match self.jobs[i].result.try_recv() {
+            let job = &self.jobs[i];
+            let (original, custom) = match job.result.try_recv() {
                 Ok(p) => p,
                 Err(mpsc::TryRecvError::Empty) => continue,
-                Err(_) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let job = self.jobs.swap_remove(i);
+                    if job.generation == self.generation && !self.ready.contains_key(&job.name) {
+                        self.failed.insert(job.name, now);
+                    }
+                    continue;
+                }
             };
-            let job = self.jobs.swap_remove(i);
             if job.generation != self.generation {
                 continue;
             }
-            if let Some((original, custom)) = pixels {
-                if self.ready.len() >= capacity
-                    && let Some(old) = self
-                        .ready
-                        .iter()
-                        .min_by_key(|(_, (_, at))| *at)
-                        .map(|(n, _)| n.clone())
-                {
-                    self.ready.remove(&old);
-                }
-                self.ready.insert(
-                    job.name,
-                    (
-                        Sheets {
-                            blood: blood_color(&original),
-                            original: Sheets::texture(canvas, &original),
-                            custom: Sheets::texture(canvas, &custom),
-                        },
-                        now,
-                    ),
-                );
-                break;
+            if !self.ready.contains_key(&job.name)
+                && self.ready.len() >= capacity
+                && let Some(old) = self
+                    .ready
+                    .iter()
+                    .min_by_key(|(_, (_, at))| *at)
+                    .map(|(n, _)| n.clone())
+            {
+                self.ready.remove(&old);
             }
-            self.failed.insert(job.name, now);
+            self.ready.insert(
+                job.name.clone(),
+                (
+                    Sheets {
+                        blood: blood_color(&original),
+                        original: Sheets::texture(canvas, &original),
+                        custom: Sheets::texture(canvas, &custom),
+                    },
+                    now,
+                ),
+            );
+            break;
         }
     }
 }
@@ -524,20 +575,103 @@ mod tests {
         let (endpoint, task) = origin(PNG)?;
         s.command("cl_skin_download_url", &endpoint)?;
         let url = s.url("Blue Cat")?;
-        assert!(fetch(&http, &url, Some(&dir), false).is_err());
+        assert!(fetch(&http, &url, Some(&dir), false, |_| unreachable!()).is_err());
         fs::write(cache_path(&dir, &url), b"broken")?;
-        let img = fetch(&http, &url, Some(&dir), true)?;
+        let mut images = Vec::new();
+        fetch(&http, &url, Some(&dir), true, |img| images.push(img))?;
         assert_eq!(
             task.join().unwrap()?,
             "GET /skins/Blue%20Cat.png HTTP/1.1\r\n"
         );
-        assert_eq!(img, fetch(&http, &url, Some(&dir), false)?);
+        fetch(&http, &url, Some(&dir), false, |img| images.push(img))?;
+        assert_eq!(images, [decode(PNG)?, decode(PNG)?]);
         let (bad, task) = origin(b"bad png")?;
         s.command("cl_skin_download_url", &bad)?;
         let url = s.url("Blue Cat")?;
-        assert!(fetch(&http, &url, Some(&dir), true).is_err());
+        assert!(fetch(&http, &url, Some(&dir), true, |_| unreachable!()).is_err());
         task.join().unwrap()?;
         assert!(!cache_path(&dir, &url).exists());
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn revalidate_same_url_and_keep_cached_pixels_on_failure() -> Result<()> {
+        const NEW: &[u8] = include_bytes!("../../../assets/skins/bluekitty.png");
+        let dir = std::env::temp_dir().join(format!("rv-skins-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = Url::parse(&format!("http://{}/cat.png", listener.local_addr()?))?;
+        let path = cache_path(&dir, &url);
+        fs::write(&path, PNG)?;
+        let http = agent();
+        for (status, body, validator, expected) in [
+            ("200 OK", NEW, "ETag: \"cat\"", None),
+            (
+                "304 Not Modified",
+                &[][..],
+                "",
+                Some("if-none-match: \"cat\""),
+            ),
+            (
+                "200 OK",
+                PNG,
+                "Last-Modified: Tue, 10 Nov 2026 12:00:00 GMT",
+                Some("if-none-match: \"cat\""),
+            ),
+            (
+                "200 OK",
+                &b"broken"[..],
+                "",
+                Some("if-modified-since: tue, 10 nov 2026 12:00:00 gmt"),
+            ),
+        ] {
+            let socket = listener.try_clone()?;
+            let task = thread::spawn(move || -> Result<Vec<String>> {
+                let (mut stream, _) = socket.accept()?;
+                stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+                let mut headers = vec![];
+                for line in BufReader::new(&stream).lines() {
+                    let line = line?;
+                    if line.is_empty() {
+                        break;
+                    }
+                    headers.push(line.to_ascii_lowercase());
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n{validator}\r\n\r\n",
+                    body.len()
+                )?;
+                stream.write_all(body)?;
+                Ok(headers)
+            });
+            let old = decode(&fs::read(&path)?)?;
+            let mut images = vec![];
+            let result = fetch(&http, &url, Some(&dir), true, |img| images.push(img));
+            let headers = task.join().unwrap()?;
+            assert_eq!(
+                headers
+                    .iter()
+                    .find(|h| h.starts_with("if-"))
+                    .map(String::as_str),
+                expected
+            );
+            assert_eq!(images[0], old);
+            assert_eq!(result.is_err(), body == b"broken");
+            if body == PNG || body == NEW {
+                assert_eq!(images.len(), 2);
+                assert_eq!(images[1], decode(body)?);
+                assert_eq!(fs::read(&path)?, body);
+            } else {
+                assert_eq!(images.len(), 1);
+                assert_eq!(decode(&fs::read(&path)?)?, old);
+            }
+        }
+        assert!(validators(&path, NEW).is_none());
+        drop(listener);
+        let mut images = vec![];
+        assert!(fetch(&http, &url, Some(&dir), true, |img| images.push(img)).is_err());
+        assert_eq!(images, [decode(PNG)?]);
         fs::remove_dir_all(dir)?;
         Ok(())
     }
