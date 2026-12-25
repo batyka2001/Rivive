@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DDNET_REF: 81a2cb137033e75048ef3427432bc381720f6766
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-and-inventories:
+    name: Rust checks & DDNet inventories
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Rivive
+        uses: actions/checkout@v4
+        with:
+          path: rivive
+
+      - name: Checkout pinned DDNet 20.4 (81a2cb137)
+        uses: actions/checkout@v4
+        with:
+          repository: ddnet/ddnet
+          ref: ${{ env.DDNET_REF }}
+          path: ddnet
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev \
+            g++ \
+            python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rivive -> target
+
+      - name: cargo fmt --check
+        working-directory: rivive
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        working-directory: rivive
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test (default features)
+        working-directory: rivive
+        run: cargo test --locked
+
+      - name: cargo test (--no-default-features)
+        working-directory: rivive
+        run: cargo test --locked --no-default-features
+
+      - name: DDNet inventory & reference checks
+        working-directory: rivive
+        run: |
+          python3 tests/client_inventory.py --check
+          python3 tests/menu_inventory.py --check
+          python3 tests/protocol_inventory.py --check
+          python3 tests/world_inventory.py --check
+          python3 tests/browser_reference.py --check
+          python3 tests/skins_reference.py --check
+
+      - name: Original console inventory
+        working-directory: rivive
+        run: cargo test --locked --release --bin rivive original_console_inventory -- --ignored
+
+  ddnet-server-integration:
+    name: DDNet-Server integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Rivive
+        uses: actions/checkout@v4
+        with:
+          path: rivive
+
+      - name: Checkout pinned DDNet 20.4 (81a2cb137)
+        uses: actions/checkout@v4
+        with:
+          repository: ddnet/ddnet
+          ref: ${{ env.DDNET_REF }}
+          path: ddnet
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev \
+            cmake \
+            ninja-build \
+            g++ \
+            python3 \
+            libsqlite3-dev \
+            libcurl4-openssl-dev \
+            zlib1g-dev \
+            libssl-dev \
+            libpng-dev \
+            libfreetype-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rivive -> target
+
+      - name: Cache pinned DDNet binaries
+        id: ddnet-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/rivive-server/DDNet-Server
+            /tmp/rv-demo-tools/demo_extract_chat
+          key: ddnet-bins-${{ runner.os }}-${{ env.DDNET_REF }}-v1
+
+      - name: Build DDNet-Server & demo_extract_chat
+        if: steps.ddnet-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S ddnet -B /tmp/rivive-server -G Ninja \
+            -DCLIENT=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DCMAKE_BUILD_TYPE=Debug
+          cmake --build /tmp/rivive-server --target DDNet-Server -j "$(nproc)"
+          cmake -S ddnet -B /tmp/rv-demo-tools -G Ninja \
+            -DCLIENT=OFF -DSERVER=OFF -DTOOLS=ON -DDOWNLOAD_GTEST=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/rv-demo-tools --target demo_extract_chat -j "$(nproc)"
+
+      - name: Run DDNet-Server integration tests
+        working-directory: rivive
+        env:
+          DDNET_SERVER: /tmp/rivive-server/DDNet-Server
+          DDNET_DEMO_EXTRACT_CHAT: /tmp/rv-demo-tools/demo_extract_chat
+        run: |
+          cargo test --locked --release --bin rivive client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
+          cargo test --locked --test server -- --ignored --nocapture
+          cargo test --locked --release --test sixup -- --ignored --nocapture
+          cargo test --locked --release --bin rivive desktop::dummy -- --include-ignored --nocapture
+          cargo test --locked --bin rivive console_on_original_server -- --ignored --nocapture
+          cargo test --locked --release --bin rivive desktop::network -- --include-ignored
+          cargo test --locked --release --test live_demo -- --ignored
+          cargo test --locked --release --test demo -- --ignored --nocapture
