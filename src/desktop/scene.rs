@@ -620,8 +620,7 @@ impl Scene {
                             (vec2(clip.z, clip.w) - camera.half) / camera.scale + camera.center;
                         let env_count = self.envelopes.len();
                         for q in quads {
-                            let animated =
-                                q.pos_env[0] >= 0 && (q.pos_env[0] as usize) < env_count;
+                            let animated = q.pos_env[0] >= 0 && (q.pos_env[0] as usize) < env_count;
                             let points = if !animated {
                                 if q.bounds[1].x < world_min.x
                                     || q.bounds[0].x > world_max.x
@@ -658,13 +657,12 @@ impl Scene {
                                     points
                                 }
                             };
-                            let mut tint = if q.color_env[0] >= 0
-                                && (q.color_env[0] as usize) < env_count
-                            {
-                                self.env(q.color_env, time, Vec4::ONE)
-                            } else {
-                                Vec4::ONE
-                            };
+                            let mut tint =
+                                if q.color_env[0] >= 0 && (q.color_env[0] as usize) < env_count {
+                                    self.env(q.color_env, time, Vec4::ONE)
+                                } else {
+                                    Vec4::ONE
+                                };
                             tint.w *= opacity;
                             if tint.w <= 0. {
                                 continue;
