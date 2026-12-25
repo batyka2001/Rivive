@@ -173,13 +173,16 @@ jobs:
             /tmp/rv-demo-tools/demo_extract_chat
           key: ddnet-bins-${{ runner.os }}-${{ env.DDNET_REF }}-v1
 
+      - name: Link DDNet data directory for DDNet-Server
+        run: ln -sfn "$PWD/ddnet/data" /tmp/rivive-server/data
+
       - name: Run DDNet-Server integration tests
         working-directory: rivive
         env:
           DDNET_SERVER: /tmp/rivive-server/DDNet-Server
           DDNET_DEMO_EXTRACT_CHAT: /tmp/rv-demo-tools/demo_extract_chat
         run: |
-          cargo test --locked --release --bin rivive client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
+          cargo test --locked --release --lib client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
           cargo test --locked --release --bin rivive desktop::network -- --include-ignored --nocapture
           cargo test --locked --test server -- --ignored --nocapture
           cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
