@@ -760,3 +760,16 @@ RIVIVE_GAMESCOPE=1 bash tests/demo_controls_gui.sh ./rivive
 ```
 
 В режиме Gamescope тест проверяет команды F1 и сохранение через окно на виртуальном дисплее. Сравнение пикселей при скрытии панели доступно в варианте с Xvfb. Проверка утилитой DDNet охватывает разбор демо и чтение чата. Графический проигрыватель DDNet и старые версии Teeworlds на этих файлах не проверялись.
+
+## Перенаправление пары с Dummy и CI в 0.10.50
+
+Исправлена гонка при серверном `NETMSG_REDIRECT` с подключённым Dummy ([`transition.rs`](../src/client/transition.rs), [`dummy.rs`](../src/desktop/dummy.rs), [`reconnect.rs`](../src/desktop/reconnect.rs)): если Dummy получает `NETMSG_REDIRECT` на другой порт раньше основного клиента, Dummy немедленно отключается (как в DDNet `client.cpp`), а `App` кратко запоминает целевой порт и флаг активности. Если в течение 5 с основной клиент получает `NETMSG_REDIRECT` на тот же порт, пара переносится и восстанавливает управление (`d.active` и `swap_aim`). Если перенаправлен только Dummy, он остаётся отключённым.
+
+Добавлен GitHub Actions workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) против зафиксированного DDNet 20.4 (`81a2cb137`) и сквозные тесты в [`network.rs`](../src/desktop/network.rs) с прозрачным UDP redirect-прокси перед двумя локальными `DDNet-Server` (`Tutorial` → `LearnToPlay`, 0.6 и 0.7, порядок Main-first и Dummy-first, `cl_dummy 0`/`1`, фиксированные `cl_port`/`cl_dummy_port`, а также Dummy-only redirect):
+
+```bash
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --lib client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::network -- --include-ignored --nocapture
+```
+
+Ограничение: стандартный `DDNet-Server` из `81a2cb137` не имеет встроенной FIFO/RCON-команды для отправки `NETMSG_REDIRECT`, поэтому пакет по UDP формирует локальный redirect-прокси перед двумя реальными `DDNet-Server`. Перенос пары на публичном/модифицированном сервере с серверным модом перенаправления не проверялся.
