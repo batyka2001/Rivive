@@ -81,8 +81,56 @@ jobs:
         working-directory: rivive
         run: cargo test --locked --release --bin rivive original_console_inventory -- --ignored
 
+  build-ddnet:
+    name: Build pinned DDNet 20.4 binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore cached DDNet binaries
+        id: ddnet-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/rivive-server/DDNet-Server
+            /tmp/rv-demo-tools/demo_extract_chat
+          key: ddnet-bins-${{ runner.os }}-${{ env.DDNET_REF }}-v1
+
+      - name: Checkout pinned DDNet 20.4 (81a2cb137)
+        if: steps.ddnet-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ddnet/ddnet
+          ref: ${{ env.DDNET_REF }}
+          path: ddnet
+
+      - name: Install DDNet build dependencies
+        if: steps.ddnet-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            g++ \
+            python3 \
+            libsqlite3-dev \
+            libcurl4-openssl-dev \
+            zlib1g-dev \
+            libssl-dev \
+            libpng-dev \
+            libfreetype-dev
+
+      - name: Build DDNet-Server & demo_extract_chat
+        if: steps.ddnet-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S ddnet -B /tmp/rivive-server -G Ninja \
+            -DCLIENT=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DCMAKE_BUILD_TYPE=Debug
+          cmake --build /tmp/rivive-server --target DDNet-Server -j "$(nproc)"
+          cmake -S ddnet -B /tmp/rv-demo-tools -G Ninja \
+            -DCLIENT=OFF -DSERVER=OFF -DTOOLS=ON -DDOWNLOAD_GTEST=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/rv-demo-tools --target demo_extract_chat -j "$(nproc)"
+
   ddnet-server-integration:
     name: DDNet-Server integration tests
+    needs: build-ddnet
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Rivive
@@ -105,16 +153,9 @@ jobs:
             libasound2-dev \
             libudev-dev \
             libdbus-1-dev \
-            cmake \
-            ninja-build \
-            g++ \
-            python3 \
-            libsqlite3-dev \
-            libcurl4-openssl-dev \
-            zlib1g-dev \
-            libssl-dev \
-            libpng-dev \
-            libfreetype-dev
+            sqlite3 \
+            libsqlite3-0 \
+            libcurl4t64
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -124,24 +165,13 @@ jobs:
         with:
           workspaces: rivive -> target
 
-      - name: Cache pinned DDNet binaries
-        id: ddnet-cache
-        uses: actions/cache@v4
+      - name: Restore cached DDNet binaries
+        uses: actions/cache/restore@v4
         with:
           path: |
             /tmp/rivive-server/DDNet-Server
             /tmp/rv-demo-tools/demo_extract_chat
           key: ddnet-bins-${{ runner.os }}-${{ env.DDNET_REF }}-v1
-
-      - name: Build DDNet-Server & demo_extract_chat
-        if: steps.ddnet-cache.outputs.cache-hit != 'true'
-        run: |
-          cmake -S ddnet -B /tmp/rivive-server -G Ninja \
-            -DCLIENT=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DCMAKE_BUILD_TYPE=Debug
-          cmake --build /tmp/rivive-server --target DDNet-Server -j "$(nproc)"
-          cmake -S ddnet -B /tmp/rv-demo-tools -G Ninja \
-            -DCLIENT=OFF -DSERVER=OFF -DTOOLS=ON -DDOWNLOAD_GTEST=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/rv-demo-tools --target demo_extract_chat -j "$(nproc)"
 
       - name: Run DDNet-Server integration tests
         working-directory: rivive
@@ -150,10 +180,10 @@ jobs:
           DDNET_DEMO_EXTRACT_CHAT: /tmp/rv-demo-tools/demo_extract_chat
         run: |
           cargo test --locked --release --bin rivive client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
+          cargo test --locked --release --bin rivive desktop::network -- --include-ignored --nocapture
           cargo test --locked --test server -- --ignored --nocapture
-          cargo test --locked --release --test sixup -- --ignored --nocapture
+          cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
           cargo test --locked --release --bin rivive desktop::dummy -- --include-ignored --nocapture
           cargo test --locked --bin rivive console_on_original_server -- --ignored --nocapture
-          cargo test --locked --release --bin rivive desktop::network -- --include-ignored
           cargo test --locked --release --test live_demo -- --ignored
           cargo test --locked --release --test demo -- --ignored --nocapture
