@@ -773,3 +773,29 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin
 ```
 
 Ограничение: стандартный `DDNet-Server` из `81a2cb137` не имеет встроенной FIFO/RCON-команды для отправки `NETMSG_REDIRECT`, поэтому пакет по UDP формирует локальный redirect-прокси перед двумя реальными `DDNet-Server`. Перенос пары на публичном/модифицированном сервере с серверным модом перенаправления не проверялся.
+
+## Фазы 1.2, 1.3 и команды консоли 113/113 в 0.10.50
+
+- **0.7 `Sv_ServerSettings` / `Sv_GameMsg` и Dummy** ([`events.rs`](../src/client/events.rs), [`seven.rs`](../src/seven.rs), [`voting.rs`](../src/desktop/voting.rs), [`pause.rs`](../src/desktop/pause.rs), [`sixup.rs`](../tests/sixup.rs)):
+  - Добавлен RCON-байпас для `PlayerVote::Spectate` и `kick_minimum_unmet()` (в паритете с `PlayerVote::Kick` и DDNet 0.7).
+  - `Sv_GameMsg` (`h == 21 << 1`) теперь принимается только по `vital`-чанкам, как `Sv_VoteSet` и `Sv_ServerSettings`.
+  - Убрано 1-кадровое мигание списка игроков при переключении на вкладку `Kick` под ограничением `kick_minimum_unmet`.
+  - Добавлены юнит-тесты доступности кнопок меню паузы (`team_lock`, `player_slots`, `team_change_wait`) и голосования для `cl_dummy 0`/`1`, а также живые проверки на `DDNet-Server` (`desktop::voting::tests::voting_restrictions_follow_cl_dummy_on_seven_server` и расширенный `seven_live_server_settings_and_dummy_votes` для пары Main+Dummy).
+  - Ограничение: живой тест автобаланса с подключённым Dummy на ванильном Teeworlds 0.7.5 и проверка переключения команд на публичном сервере с `lock_teams` в реальной игре остаются вне CI (в CI нет бинарника `teeworlds_srv` 0.7.5).
+- **Гоночные 0.7-демо и экспорт `0.7 → 0.6`** ([`tests/demo7.rs`](../tests/demo7.rs)):
+  - Добавлен сквозной тест `race7_flags_survive_native_playback_and_legacy_export`: записывает 0.7-демо с `GameDataRace` (`RACEFLAG_HIDE_KILLMSG | RACEFLAG_FINISHMSG_AS_CHAT`, точность 3), `Sv_RaceFinish` и `Sv_KillMsg`, проверяет перенос финиша в чат, скрытие kill-уведомлений с сохранением статистики в нативном 0.7-демо и в экспортированной 0.6-копии (`export_demo6`), а также разбор экспортированного файла утилитой `demo_extract_chat` из DDNet `81a2cb137`.
+  - Ограничение: воспроизведение экспортированных файлов в графическом клиенте DDNet и старых проигрывателях Teeworlds не проверялось.
+- **Команды консоли 113/113** ([`console.rs`](../src/desktop/console.rs), [`runtime.rs`](../src/desktop/runtime.rs), [`diagnostics.rs`](../src/desktop/diagnostics.rs), [`browser.rs`](../src/desktop/browser.rs), [`transport.rs`](../src/transport.rs), [`INTERFACES.md`](INTERFACES.md)):
+  - Реализованы все 3 недостающие команды DDNet: `benchmark_quit <seconds> <file>`, `dbg_lognetwork` (дампы `dumps/network_{sent,recv}_<timestamp>.txt` через `NetworkLog`) и `leak_ip_address_to_all_servers` (отменяемый пул опроса серверов браузера с лимитом 8 потоков / 1 при фиксированном `cl_contact_port`).
+  - Пройдены юнит-тесты и сверка `original_console_inventory` против DDNet `81a2cb137` (**113 из 113** команд).
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo test --locked --no-default-features
+cargo test --locked --release --bin rivive original_console_inventory -- --ignored
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::voting -- --include-ignored --nocapture
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
+DDNET_DEMO_EXTRACT_CHAT=/tmp/rv-demo-tools/demo_extract_chat cargo test --locked --release --test demo7 -- --nocapture
+```
