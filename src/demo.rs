@@ -161,7 +161,7 @@ impl Recorder {
         let stored = if self.seven {
             std::borrow::Cow::Borrowed(s)
         } else {
-            s.for_legacy_demo()?
+            s.for_legacy_demo()
         };
         let s = stored.as_ref();
         let delta = if self.key >= 0 && s.tick - self.key <= 250 {

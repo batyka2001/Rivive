@@ -6,16 +6,22 @@ use crate::codec::Message;
 const MATCH7: Uuid = uuid!("5ea2404c-6a06-42e3-afa9-12760752fccd");
 
 impl Snapshot {
-    pub(crate) fn for_legacy_demo(&self) -> Result<std::borrow::Cow<'_, Self>> {
+    pub(crate) fn for_legacy_demo(&self) -> std::borrow::Cow<'_, Self> {
         let Some(game) = self.match7 else {
-            return Ok(std::borrow::Cow::Borrowed(self));
+            return std::borrow::Cow::Borrowed(self);
         };
         if self.kind(MATCH7).is_some() {
-            return Ok(std::borrow::Cow::Borrowed(self));
+            return std::borrow::Cow::Borrowed(self);
         }
-        let kind = (0x4000..=0x7fff)
+        let words: usize = self.items.values().map(|v| 2 + v.len()).sum();
+        if self.items.len() + 2 > MAX_ITEMS || words + 29 > MAX_WORDS {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let Some(kind) = (0x4000..=0x7fff)
             .find(|&k| self.get(0, k).is_none() && self.objects(k).next().is_none())
-            .context("no free match object type")?;
+        else {
+            return std::borrow::Cow::Borrowed(self);
+        };
         let state = match game.phase {
             Phase7::Playing => 0,
             Phase7::Warmup => 1,
@@ -50,10 +56,8 @@ impl Snapshot {
             .collect();
         result.items.insert(kind, uuid);
         result.items.insert(kind << 16, data);
-        result
-            .check_bounds()
-            .context("no room for 0.7 match metadata in 0.6 demo")?;
-        Ok(std::borrow::Cow::Owned(result))
+        debug_assert!(result.check_bounds().is_ok());
+        std::borrow::Cow::Owned(result)
     }
 
     pub(crate) fn restore_demo_match(&mut self) {
@@ -234,7 +238,7 @@ mod tests {
         game.flag_drop_ticks = [Some(71), None];
         s.match7 = Some(game);
         s.spectator_flag7 = Some(Flag::Blue);
-        let stored = s.for_legacy_demo()?;
+        let stored = s.for_legacy_demo();
         assert!(s.extended_get(MATCH7, 0).is_none());
         assert_eq!(stored.get(0x4000, 0), Some(&[42][..]));
         let mut read = Snapshot::unpack_full(s.tick, &stored.pack_full(), &SIZES)?;
@@ -251,6 +255,34 @@ mod tests {
         truncated.restore_demo_match();
         assert!(truncated.match7().is_none());
         assert!(truncated.spectator_flag().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_match_metadata_is_omitted_when_snapshot_is_full() -> Result<()> {
+        let mut by_items = Snapshot {
+            tick: 10,
+            match7: Some(Match7::decode(0, 1, 60, 10)),
+            ..Default::default()
+        };
+        for id in 0..(MAX_ITEMS - 1) as i32 {
+            by_items.items.insert((0x4001 << 16) | id, vec![0]);
+        }
+        let stored = by_items.for_legacy_demo();
+        assert!(stored.kind(MATCH7).is_none());
+        stored.check_bounds()?;
+
+        let mut by_words = Snapshot {
+            tick: 10,
+            match7: Some(Match7::decode(0, 1, 60, 10)),
+            ..Default::default()
+        };
+        by_words
+            .items
+            .insert(0x4001 << 16, vec![0; MAX_WORDS - 2 - 2 - 20]);
+        let stored = by_words.for_legacy_demo();
+        assert!(stored.kind(MATCH7).is_none());
+        stored.check_bounds()?;
         Ok(())
     }
 

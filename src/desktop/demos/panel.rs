@@ -19,6 +19,7 @@ struct Cut {
     legacy: Option<bool>,
     video: bool,
     resume: bool,
+    marked: bool,
     begin: f64,
     end: f64,
     error: String,
@@ -101,7 +102,8 @@ impl App {
                     let path = demo_path(name)?;
                     fs::create_dir_all(directory()?)?;
                     if cut.legacy == Some(true) {
-                        c.export_demo6(&path, Some((cut.begin, cut.end)), !cut.remove_chat)?;
+                        let range = cut.marked.then_some((cut.begin, cut.end));
+                        c.export_demo6(&path, range, !cut.remove_chat)?;
                     } else {
                         c.clip_demo(&path, cut.begin, cut.end, !cut.remove_chat)?;
                     }
@@ -183,9 +185,10 @@ impl App {
         } else if click(save) {
             let c = self.client.as_mut().unwrap();
             let [a, b] = c.demo_slice();
+            let marked = a.is_some() || b.is_some();
             let begin = a.unwrap_or(0.);
             let end = b.unwrap_or(info.duration);
-            if end <= begin {
+            if end <= begin && !(!marked && info.seven) {
                 self.notice = Some((
                     language(self.ru)("Empty interval", "Пустой интервал").into(),
                     Instant::now(),
@@ -205,6 +208,7 @@ impl App {
                 legacy: info.seven.then_some(false),
                 video: false,
                 resume: !info.paused,
+                marked,
                 begin,
                 end,
                 error: String::new(),

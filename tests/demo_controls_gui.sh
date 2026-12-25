@@ -17,7 +17,7 @@ export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 
 cat >window.sh <<'GUI'
-set -eu
+set -euo pipefail
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 "$1" --play "$fixture" --name Runner --maps "$maps" >game.log 2>&1 &
 game=$!
