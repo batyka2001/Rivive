@@ -749,7 +749,10 @@ impl Document {
             .tile_layers
             .get_mut(layer)
             .context("tile layer index out of range")?;
-        ensure!(x < tl.width && y < tl.height, "tile coordinates out of range");
+        ensure!(
+            x < tl.width && y < tl.height,
+            "tile coordinates out of range"
+        );
         tl.tiles[y * tl.width + x] = tile;
         self.art_dirty = true;
         Ok(())
@@ -979,10 +982,7 @@ impl Document {
 
     pub fn add_envelope(&mut self, name: &str, channels: i32, synced: bool) -> Result<usize> {
         validate_name(name, 31)?;
-        ensure!(
-            (1..=4).contains(&channels),
-            "envelope channels must be 1–4"
-        );
+        ensure!((1..=4).contains(&channels), "envelope channels must be 1–4");
         ensure!(self.art.envelopes.len() < 4096, "too many envelopes");
         let idx = self.art.envelopes.len();
         self.art.envelopes.push(Envelope {
@@ -1162,7 +1162,10 @@ impl Document {
             .sound_layers
             .get_mut(layer)
             .context("sound layer index out of range")?;
-        ensure!(sl.sources.len() < MAX_SOUND_SOURCES, "too many sound sources");
+        ensure!(
+            sl.sources.len() < MAX_SOUND_SOURCES,
+            "too many sound sources"
+        );
         let idx = sl.sources.len();
         sl.sources.push(source);
         self.art_dirty = true;
@@ -1298,10 +1301,7 @@ impl Document {
         if !settings_bytes.is_empty() {
             info[5] = add_block(settings_bytes);
         }
-        items_by_kind
-            .entry(1)
-            .or_default()
-            .push((0, info.to_vec()));
+        items_by_kind.entry(1).or_default().push((0, info.to_vec()));
 
         // kind 2: Images
         for (id, img) in self.art.images.iter().enumerate() {
@@ -1365,10 +1365,7 @@ impl Document {
                 }
                 start_point += num_points;
             }
-            items_by_kind
-                .entry(6)
-                .or_default()
-                .push((0, point_words));
+            items_by_kind.entry(6).or_default().push((0, point_words));
         }
 
         // kind 4: Groups & kind 5: Layers
@@ -1397,74 +1394,74 @@ impl Document {
         let mut emitted_layers: Vec<(usize, Vec<i32>)> = Vec::new();
         let emit_physics =
             |pl: PhysicsLayer, add_block: &mut dyn FnMut(Vec<u8>) -> i32| -> Option<Vec<i32>> {
-            if pl == PhysicsLayer::Game {
-                let mut raw = Vec::with_capacity(self.map.tiles.len() * 4);
-                for (&tile, &flags) in self.map.tiles.iter().zip(&self.map.flags) {
-                    raw.extend([tile, flags, 0, 0]);
+                if pl == PhysicsLayer::Game {
+                    let mut raw = Vec::with_capacity(self.map.tiles.len() * 4);
+                    for (&tile, &flags) in self.map.tiles.iter().zip(&self.map.flags) {
+                        raw.extend([tile, flags, 0, 0]);
+                    }
+                    let data_block = add_block(raw);
+                    let name = str_to_ints::<3>("Game");
+                    Some(vec![
+                        0,
+                        2,
+                        0,
+                        3,
+                        self.map.width as i32,
+                        self.map.height as i32,
+                        1,
+                        255,
+                        255,
+                        255,
+                        255,
+                        -1,
+                        0,
+                        -1,
+                        data_block,
+                        name[0],
+                        name[1],
+                        name[2],
+                        -1,
+                        -1,
+                        -1,
+                        -1,
+                        -1,
+                    ])
+                } else {
+                    let raw = pl.read(&self.map);
+                    if raw.is_empty() {
+                        return None;
+                    }
+                    let blank_block = add_block(vec![0; 4 * self.map.tiles.len()]);
+                    let phys_block = add_block(raw.to_vec());
+                    let mut w = vec![
+                        0,
+                        2,
+                        0,
+                        3,
+                        self.map.width as i32,
+                        self.map.height as i32,
+                        pl.flag() as i32,
+                        255,
+                        255,
+                        255,
+                        255,
+                        -1,
+                        0,
+                        -1,
+                        blank_block,
+                        0x8080_8080_u32 as i32,
+                        0x8080_8080_u32 as i32,
+                        0x8080_8000_u32 as i32,
+                        -1,
+                        -1,
+                        -1,
+                        -1,
+                        -1,
+                    ];
+                    w[pl.field(3)] = phys_block;
+                    Some(w)
                 }
-                let data_block = add_block(raw);
-                let name = str_to_ints::<3>("Game");
-                Some(vec![
-                    0,
-                    2,
-                    0,
-                    3,
-                    self.map.width as i32,
-                    self.map.height as i32,
-                    1,
-                    255,
-                    255,
-                    255,
-                    255,
-                    -1,
-                    0,
-                    -1,
-                    data_block,
-                    name[0],
-                    name[1],
-                    name[2],
-                    -1,
-                    -1,
-                    -1,
-                    -1,
-                    -1,
-                ])
-            } else {
-                let raw = pl.read(&self.map);
-                if raw.is_empty() {
-                    return None;
-                }
-                let blank_block = add_block(vec![0; 4 * self.map.tiles.len()]);
-                let phys_block = add_block(raw.to_vec());
-                let mut w = vec![
-                    0,
-                    2,
-                    0,
-                    3,
-                    self.map.width as i32,
-                    self.map.height as i32,
-                    pl.flag() as i32,
-                    255,
-                    255,
-                    255,
-                    255,
-                    -1,
-                    0,
-                    -1,
-                    blank_block,
-                    0x8080_8080_u32 as i32,
-                    0x8080_8080_u32 as i32,
-                    0x8080_8000_u32 as i32,
-                    -1,
-                    -1,
-                    -1,
-                    -1,
-                    -1,
-                ];
-                w[pl.field(3)] = phys_block;
-                Some(w)
-            }
-        };
+            };
 
         for (group_id, group) in self.art.groups.iter().enumerate() {
             let start_layer = emitted_layers.len() as i32;
@@ -1601,10 +1598,10 @@ impl Document {
                 SoundData::External => (1, -1, 0),
                 SoundData::Embedded(opus) => (0, add_block(opus.clone()), opus.len() as i32),
             };
-            items_by_kind.entry(7).or_default().push((
-                id,
-                vec![1, external, name_block, data_block, data_size],
-            ));
+            items_by_kind
+                .entry(7)
+                .or_default()
+                .push((id, vec![1, external, name_block, data_block, data_size]));
         }
 
         // Compress blocks and serialize DATA v4
@@ -1694,15 +1691,23 @@ mod tests {
         for s in ["Game", "Background", "A", "12345678901"] {
             assert_eq!(ints_to_str(&str_to_ints::<3>(s)), s);
         }
-        assert_eq!(ints_to_str(&str_to_ints::<3>("123456789012345")), "12345678901");
-        assert_eq!(ints_to_str(&str_to_ints::<8>("Env Color Pulse")), "Env Color Pulse");
+        assert_eq!(
+            ints_to_str(&str_to_ints::<3>("123456789012345")),
+            "12345678901"
+        );
+        assert_eq!(
+            ints_to_str(&str_to_ints::<8>("Env Color Pulse")),
+            "Env Color Pulse"
+        );
     }
 
     #[test]
     fn resource_name_validation_rejects_unsafe_paths() {
         assert!(validate_resource_name("grass_main").is_ok());
         assert!(validate_resource_name("Wind 1").is_ok());
-        for bad in ["", ".", "..", "../a", "a/b", "a\\b", "a:b", " leading", "a\0b"] {
+        for bad in [
+            "", ".", "..", "../a", "a/b", "a\\b", "a:b", " leading", "a\0b",
+        ] {
             assert!(validate_resource_name(bad).is_err(), "{bad:?}");
         }
     }

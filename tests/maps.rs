@@ -214,7 +214,14 @@ fn art_resources_envelopes_sounds_and_zone_tuning_roundtrip() -> anyhow::Result<
     let tl = doc.add_tile_layer("BgTiles", 32, 16, LayerPlacement::Background)?;
     doc.set_tile_layer_tile(tl, 3, 4, [17, 1])?;
     doc.set_tile_layer_tile(tl, 10, 8, [42, 8])?;
-    doc.set_tile_layer_style(tl, [200, 220, 240, 250], ext_img as i32, env_idx as i32, 50, true)?;
+    doc.set_tile_layer_style(
+        tl,
+        [200, 220, 240, 250],
+        ext_img as i32,
+        env_idx as i32,
+        50,
+        true,
+    )?;
 
     // Quad layer (foreground) + quad referencing embedded image & envelope.
     let ql = doc.add_quad_layer("FgQuads", emb_img as i32, LayerPlacement::Foreground)?;
@@ -344,7 +351,21 @@ fn art_resources_envelopes_sounds_and_zone_tuning_roundtrip() -> anyhow::Result<
     assert_eq!(raw_sources.len(), 2);
     assert_eq!(
         raw_sources[0],
-        [160 * 1024, 224 * 1024, 1, 1, 3, 128, -1, 0, 0, 10, 1, 640, 0]
+        [
+            160 * 1024,
+            224 * 1024,
+            1,
+            1,
+            3,
+            128,
+            -1,
+            0,
+            0,
+            10,
+            1,
+            640,
+            0
+        ]
     );
     assert_eq!(
         raw_sources[1],

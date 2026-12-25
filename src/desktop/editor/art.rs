@@ -87,7 +87,9 @@ impl Editor {
                     "editor_set_tile <layer> <x> <y> <index> [flags]"
                 );
                 self.edit_art(|doc| doc.set_tile_layer_tile(layer, x, y, [index, flags]))?;
-                Ok(format!("tile layer #{layer} ({x}, {y}) = [{index}, {flags}]"))
+                Ok(format!(
+                    "tile layer #{layer} ({x}, {y}) = [{index}, {flags}]"
+                ))
             }
             "editor_add_quad_layer" => {
                 let mut args = arg.split_whitespace();
@@ -258,7 +260,10 @@ impl Editor {
                     args.next().is_none(),
                     "editor_add_sound_source <layer> <x> <y> <radius>"
                 );
-                ensure!(x.is_finite() && y.is_finite() && radius > 0, "invalid sound source");
+                ensure!(
+                    x.is_finite() && y.is_finite() && radius > 0,
+                    "invalid sound source"
+                );
                 let idx = self.edit_art(|doc| {
                     doc.add_sound_source(layer, SoundSource::circle_px(x, y, radius))
                 })?;
@@ -299,7 +304,11 @@ impl Editor {
 }
 
 impl App {
-    pub(super) fn editor_art_command(&mut self, cmd: &str, arg: &str) -> Result<String> {
+    pub(in crate::desktop) fn editor_art_command(
+        &mut self,
+        cmd: &str,
+        arg: &str,
+    ) -> Result<String> {
         ensure!(
             self.client.is_none() && self.pending.is_none() && self.local.is_none(),
             "disconnect first"

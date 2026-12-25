@@ -6,8 +6,8 @@ use super::{
 };
 use anyhow::{bail, ensure};
 use rivive::map::{Cell, Document, PhysicsLayer};
-pub(super) mod backups;
 mod art;
+pub(super) mod backups;
 mod files;
 mod layers;
 mod overview;
@@ -1133,11 +1133,18 @@ mod tests {
             editor.art_command("editor_zone_list", "")?,
             "tune_zone 2 gravity 0.25"
         );
-        assert!(editor.art_command("editor_tune_zone", "2 unknown_param 1").is_err());
+        assert!(
+            editor
+                .art_command("editor_tune_zone", "2 unknown_param 1")
+                .is_err()
+        );
 
         // Undo zone tuning, sound source, and check state
         editor.history(false);
-        assert_eq!(editor.art_command("editor_zone_list", "")?, "no zone tunings");
+        assert_eq!(
+            editor.art_command("editor_zone_list", "")?,
+            "no zone tunings"
+        );
         editor.history(false);
         assert!(editor.doc.sound_layers()[0].sources.is_empty());
 
