@@ -1,6 +1,6 @@
 # Local Markdown issue tracker
 
-Issues and specifications for this repository live as Markdown files in `.scratch/`. GitHub Issues are currently disabled on `batyka2001/Rivive`, and this file can switch to the GitHub template if they are enabled later.
+Issues and specifications for this repository live as Markdown files in `.scratch/`. GitHub Issues are currently disabled on `kineltim/Rivive`, and this file can switch to the GitHub template if they are enabled later.
 
 ## Conventions
 
