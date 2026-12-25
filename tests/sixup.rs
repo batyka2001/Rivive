@@ -666,6 +666,8 @@ fn seven_vote_batches_finish_and_reset_on_reload() -> Result<()> {
         .map(|i| format!("add_vote Option-{i} \"say {i}\"\n"))
         .collect::<String>();
     fs::write(server.1.join("test.fifo"), options)?;
+    // Let DDNet-Server process all 60 FIFO `add_vote` commands before joining.
+    sleep(Duration::from_millis(100));
     let mut c = Client::connect(
         addr,
         Config {
