@@ -584,10 +584,24 @@ fn seven_live_server_settings_and_dummy_votes() -> Result<()> {
     assert_eq!(dummy.server_settings7(), Some(rules));
     let (main_id, main_name) = main.vote_players().remove(0);
     let (dummy_id, dummy_name) = dummy.vote_players().remove(0);
-    assert!(main.call_player_vote(Spectate, main_id, &main_name, "").is_err());
-    assert!(main.call_player_vote(Kick, main_id, &main_name, "").is_err());
-    assert!(dummy.call_player_vote(Spectate, dummy_id, &dummy_name, "").is_err());
-    assert!(dummy.call_player_vote(Kick, dummy_id, &dummy_name, "").is_err());
+    assert!(
+        main.call_player_vote(Spectate, main_id, &main_name, "")
+            .is_err()
+    );
+    assert!(
+        main.call_player_vote(Kick, main_id, &main_name, "")
+            .is_err()
+    );
+    assert!(
+        dummy
+            .call_player_vote(Spectate, dummy_id, &dummy_name, "")
+            .is_err()
+    );
+    assert!(
+        dummy
+            .call_player_vote(Kick, dummy_id, &dummy_name, "")
+            .is_err()
+    );
     fs::write(
         server.1.join("test.fifo"),
         "sv_vote_kick 1\nsv_vote_spectate 1\n",
@@ -597,8 +611,15 @@ fn seven_live_server_settings_and_dummy_votes() -> Result<()> {
     })?;
     assert_eq!(main.kick_minimum_unmet(), Some(3));
     assert_eq!(dummy.kick_minimum_unmet(), Some(3));
-    assert!(main.call_player_vote(Kick, main_id, &main_name, "").is_err());
-    assert!(dummy.call_player_vote(Kick, dummy_id, &dummy_name, "").is_err());
+    assert!(
+        main.call_player_vote(Kick, main_id, &main_name, "")
+            .is_err()
+    );
+    assert!(
+        dummy
+            .call_player_vote(Kick, dummy_id, &dummy_name, "")
+            .is_err()
+    );
     fs::write(
         server.1.join("test.fifo"),
         "sv_vote_kick_min 0\nsv_spectator_slots 4\n",
@@ -616,10 +637,24 @@ fn seven_live_server_settings_and_dummy_votes() -> Result<()> {
     wait(&mut main, &mut dummy, |c| {
         !c.player_vote_enabled(Kick) && !c.player_vote_enabled(Spectate)
     })?;
-    assert!(main.call_player_vote(Kick, main_id, &main_name, "").is_err());
-    assert!(main.call_player_vote(Spectate, main_id, &main_name, "").is_err());
-    assert!(dummy.call_player_vote(Kick, dummy_id, &dummy_name, "").is_err());
-    assert!(dummy.call_player_vote(Spectate, dummy_id, &dummy_name, "").is_err());
+    assert!(
+        main.call_player_vote(Kick, main_id, &main_name, "")
+            .is_err()
+    );
+    assert!(
+        main.call_player_vote(Spectate, main_id, &main_name, "")
+            .is_err()
+    );
+    assert!(
+        dummy
+            .call_player_vote(Kick, dummy_id, &dummy_name, "")
+            .is_err()
+    );
+    assert!(
+        dummy
+            .call_player_vote(Spectate, dummy_id, &dummy_name, "")
+            .is_err()
+    );
     Ok(())
 }
 

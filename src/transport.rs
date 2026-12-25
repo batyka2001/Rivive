@@ -322,7 +322,11 @@ impl NetworkLog {
                 let _ = write!(line, " {b:02x}");
             }
             line.push('\n');
-            let file = if sent { &mut files.sent } else { &mut files.recv };
+            let file = if sent {
+                &mut files.sent
+            } else {
+                &mut files.recv
+            };
             let _ = file.write_all(line.as_bytes());
         }
     }

@@ -949,11 +949,13 @@ mod tests {
         assert_eq!(empty.ping_all(), 0);
         assert!(empty.pings.is_none());
         let mut b = Browser {
-            entries: parse(br#"{"servers":[
+            entries: parse(
+                br#"{"servers":[
                 {"addresses":["tw-0.6+udp://127.0.0.1:8303"],"info":{"name":"A"}},
                 {"addresses":["tw-0.6+udp://127.0.0.1:8303"],"info":{"name":"A dup"}},
                 {"addresses":["tw-0.7+udp://127.0.0.1:8303"],"info":{"name":"A seven"}}
-            ]}"#)?,
+            ]}"#,
+            )?,
             ..Default::default()
         };
         assert_eq!(b.ping_all(), 2);

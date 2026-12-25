@@ -640,10 +640,7 @@ mod tests {
             vote_restriction(true, true, Some(3), Some(Spectate), false),
             None
         );
-        assert_eq!(
-            vote_restriction(true, true, None, Some(Kick), false),
-            None
-        );
+        assert_eq!(vote_restriction(true, true, None, Some(Kick), false), None);
         assert_eq!(
             vote_restriction(true, true, Some(4), Some(Kick), true).as_deref(),
             Some("Минимум игроков 4")
@@ -722,9 +719,12 @@ mod tests {
             "sv_vote_kick 1\nsv_vote_spectate 1\n",
         )?;
         until(&mut a, "votes enabled", &|a| {
-            [a.client.as_ref().unwrap(), &a.dummy.as_ref().unwrap().client]
-                .into_iter()
-                .all(|c| c.player_vote_enabled(Kick) && c.player_vote_enabled(Spectate))
+            [
+                a.client.as_ref().unwrap(),
+                &a.dummy.as_ref().unwrap().client,
+            ]
+            .into_iter()
+            .all(|c| c.player_vote_enabled(Kick) && c.player_vote_enabled(Spectate))
         })?;
         for cmd in ["cl_dummy 0", "cl_dummy 1"] {
             a.command(cmd)?;
@@ -738,9 +738,12 @@ mod tests {
 
         std::fs::write(server.1.join("test.fifo"), "sv_vote_kick_min 0\n")?;
         until(&mut a, "kick min cleared", &|a| {
-            [a.client.as_ref().unwrap(), &a.dummy.as_ref().unwrap().client]
-                .into_iter()
-                .all(|c| c.server_settings7().is_some_and(|s| s.kick_min == 0))
+            [
+                a.client.as_ref().unwrap(),
+                &a.dummy.as_ref().unwrap().client,
+            ]
+            .into_iter()
+            .all(|c| c.server_settings7().is_some_and(|s| s.kick_min == 0))
         })?;
         for cmd in ["cl_dummy 0", "cl_dummy 1"] {
             a.command(cmd)?;

@@ -423,7 +423,10 @@ fn pack_full_snapshot(items: &std::collections::BTreeMap<i32, Vec<i32>>) -> Vec<
 
 fn pack_text(s: &str, count: usize, out: &mut Vec<i32>) {
     let mut bytes = vec![0x80u8; count * 4];
-    for (v, &b) in bytes.iter_mut().zip(s.as_bytes().iter().take(count * 4 - 1)) {
+    for (v, &b) in bytes
+        .iter_mut()
+        .zip(s.as_bytes().iter().take(count * 4 - 1))
+    {
         *v = b.wrapping_add(128);
     }
     bytes[count * 4 - 1] = 0;

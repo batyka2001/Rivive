@@ -63,8 +63,7 @@ fn team_button_blocks(
     ru: bool,
 ) -> TeamButtonBlocks {
     let tr = language(ru);
-    let countdown =
-        (wait > 0).then(|| format!("{} {wait} {}", tr("Wait", "Ждать"), tr("s", "с")));
+    let countdown = (wait > 0).then(|| format!("{} {wait} {}", tr("Wait", "Ждать"), tr("s", "с")));
     let locked = settings.is_some_and(|rules| rules.team_lock);
     let join = settings
         .filter(|_| observer)

@@ -246,9 +246,8 @@ impl App {
                 } else {
                     let dir = demos::directory()?.with_file_name("dumps");
                     std::fs::create_dir_all(&dir)?;
-                    let stamp =
-                        chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
-                            .format("%Y-%m-%d_%H-%M-%S_%6f");
+                    let stamp = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+                        .format("%Y-%m-%d_%H-%M-%S_%6f");
                     let sent = dir.join(format!("network_sent_{stamp}.txt"));
                     let recv = dir.join(format!("network_recv_{stamp}.txt"));
                     let log = rivive::NetworkLog::open(&sent, &recv)?;
