@@ -34,7 +34,7 @@
 | [`CParticles::OnReset`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L26) | [`begin`](../src/desktop/draw/particles.rs#L172) | [`pause_seek_and_switch_clear_only_at_boundaries`](../src/desktop/draw/particles.rs#L581) |
 | [`CParticles::Add`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L42) | [`emit`](../src/desktop/draw/particles.rs#L345) | [`burst_sizes_and_expiration`](../src/desktop/draw/particles.rs#L601) |
 | [`CParticles::Update`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L72) | [`step`](../src/desktop/draw/particles.rs#L98) | [`rebound_and_wall_smoke`](../src/desktop/draw/particles.rs#L630) |
-| [`CParticles::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L140) | [`world`](../src/desktop/draw.rs#L662) | — |
+| [`CParticles::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L140) | [`world`](../src/desktop/draw.rs#L684) | — |
 | [`CParticles::OnInit`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L151) | [`texture`](../src/desktop/draw/particles.rs#L24) | — |
 | [`CParticles::ParticleIsVisibleOnScreen`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L176) | [`draw`](../src/desktop/draw/particles.rs#L455) | — |
 | [`CParticles::RenderGroup`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/particles.cpp#L191) | [`draw`](../src/desktop/draw/particles.rs#L455) | — |
@@ -58,21 +58,21 @@
 | [`CItems::RenderFlag`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L228) | [`flag_position`](../src/client/interpolation.rs#L165) | [`flag_drop_and_return_do_not_cross_the_map`](../src/client/interpolation.rs#L477) |
 | [`CItems::RenderLaser`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L262) | [`rifle`](../src/desktop/draw/entities.rs#L50), [`map_laser`](../src/desktop/draw/entities.rs#L70) | [`laser_width_uses_local_bounce_delay`](../src/physics/projectile.rs#L817) |
 | [`CItems::RenderLaser`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L339) | [`rifle`](../src/desktop/draw/entities.rs#L50), [`map_laser`](../src/desktop/draw/entities.rs#L70) | [`laser_width_uses_local_bounce_delay`](../src/physics/projectile.rs#L817) |
-| [`CItems::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L455) | [`world`](../src/desktop/draw.rs#L662) | [`switch_blink_matches_game_tick_phase`](../src/desktop/draw/entities.rs#L206) |
-| [`CItems::OnInit`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L654) | [`new`](../src/desktop/draw.rs#L119) | — |
+| [`CItems::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L455) | [`world`](../src/desktop/draw.rs#L684) | [`switch_blink_matches_game_tick_phase`](../src/desktop/draw/entities.rs#L206) |
+| [`CItems::OnInit`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L654) | [`new`](../src/desktop/draw.rs#L146) | — |
 | [`CItems::ReconstructSmokeTrail`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/items.cpp#L720) | [`trail`](../src/desktop/draw/particles.rs#L423) | — |
 
 ## mapsounds.cpp
 
 | DDNet | Rust | Проверка сценария |
 | --- | --- | --- |
-| [`CMapSounds::Play`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L21) | [`game_event`](../src/client/events.rs#L198) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
+| [`CMapSounds::Play`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L21) | [`game_event`](../src/client/events.rs#L198) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
 | [`CMapSounds::PlayAt`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L31) | [`trigger`](../src/desktop/scene/sounds.rs#L229) | [`triggered_map_tracks_are_panned_and_do_not_loop`](../src/desktop/scene/sounds.rs#L391) |
-| [`CMapSounds::StopAll`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L41) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
+| [`CMapSounds::StopAll`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L41) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
 | [`CMapSounds::OnMapLoad`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L50) | [`read`](../src/desktop/scene/sounds.rs#L80) | [`original_sunny_side_up`](../src/desktop/scene/sounds.rs#L483) |
 | [`CMapSounds::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L150) | [`ambient`](../src/desktop/scene/sounds.rs#L293) | [`loop_seek_and_stop`](../src/desktop/scene/sounds.rs#L429) |
-| [`CMapSounds::Clear`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L241) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
-| [`CMapSounds::OnStateChange`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L253) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L386) |
+| [`CMapSounds::Clear`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L241) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
+| [`CMapSounds::OnStateChange`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L253) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
 | [`CMapSounds::SoundEnabled`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L259) | [`play`](../src/desktop/mod.rs#L661) | — |
 
 ## flow.cpp

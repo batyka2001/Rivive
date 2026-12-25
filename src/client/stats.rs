@@ -66,7 +66,13 @@ impl Stats {
         let carriers = s.flag_carriers();
         for (i, since) in self.drop_ticks.iter_mut().enumerate() {
             if carriers.is_some_and(|ids| ids[i] == -1) {
-                since.get_or_insert(s.tick);
+                // Native 0.7 supplies the original drop tick even on late
+                // joins and seeks. Older protocols fall back to first sight.
+                if let Some(tick) = s.match7().and_then(|m| m.flag_drop_ticks[i]) {
+                    *since = Some(tick);
+                } else {
+                    since.get_or_insert(s.tick);
+                }
             } else {
                 *since = None;
             }
@@ -243,6 +249,15 @@ mod tests {
         assert!(stats.flag_visible(0));
         stats.update(&snap(1300, 1, -2, -2));
         assert!(!stats.flag_visible(0));
+
+        let mut late = snap(1290, 3, -1, -1);
+        let mut game = crate::snapshot::Match7::decode(3, 0, 0, late.tick);
+        game.flag_drop_ticks = [Some(20), None];
+        late.match7 = Some(game);
+        let mut fresh = Stats::default();
+        fresh.update(&late);
+        assert!(fresh.flag_visible(0));
+        assert!(!fresh.flag_visible(1));
     }
     #[test]
     fn weapons_sprees_and_race_times() {

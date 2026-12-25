@@ -30,6 +30,24 @@ pub const GAME_INFO_EX: Uuid = uuid!("933dea6a-da79-30ea-a98f-8af03689a945");
 pub const MAP_BEST: Uuid = uuid!("9ebfc6ed-bf50-30ca-988a-0ce8921ad85f");
 pub const CHARACTER: i32 = 9;
 pub const PLAYER_INFO: i32 = 10;
+
+/// Race times are integral milliseconds. A server may request 0–3 digits.
+/// Truncate at the displayed precision so a time never rolls over early.
+pub fn format_race_time(ms: i64, precision: usize) -> String {
+    let ms = ms.max(0);
+    let sec = ms / 1000;
+    let mut time = if sec >= 3600 {
+        format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
+    } else {
+        format!("{:02}:{:02}", sec / 60, sec % 60)
+    };
+    if precision > 0 {
+        let fraction = format!("{:03}", ms % 1000);
+        time.push('.');
+        time.push_str(&fraction[..precision.min(3)]);
+    }
+    time
+}
 pub const CLIENT_INFO: i32 = 11;
 // Word counts in datasrc/network.py, including inherited fields. Type 0
 // (UUID registration) and non-vanilla objects carry their size on the wire.
@@ -71,9 +89,66 @@ pub struct Match7 {
     pub survival: bool,
     pub phase: Phase7,
     pub remaining_ticks: Option<i32>,
+    /// Active players only. Team zero contains all participants in solo modes.
+    pub players: [u8; 2],
+    pub alive: [u8; 2],
+    pub ready: u8,
+    ready_ids: u128,
+    dead_ids: u128,
+    watching_ids: u128,
+    pub(crate) flag_drop_ticks: [Option<i32>; 2],
 }
 
 impl Match7 {
+    fn bit(id: i32) -> u128 {
+        1u128.checked_shl(id as u32).unwrap_or_default()
+    }
+
+    pub(crate) fn add_player(&mut self, id: i32, team: i32, flags: i32) {
+        let bit = Self::bit(id);
+        if bit == 0 {
+            return;
+        }
+        if flags & 32 != 0 {
+            self.watching_ids |= bit;
+        }
+        if !(0..=1).contains(&team) {
+            return;
+        }
+        let team = team as usize;
+        self.players[team] += 1;
+        if flags & 8 != 0 {
+            self.ready_ids |= bit;
+            self.ready += 1;
+        }
+        // A live tee outside the camera may have no Character object.
+        if flags & 16 != 0 {
+            self.dead_ids |= bit;
+        } else {
+            self.alive[team] += 1;
+        }
+    }
+
+    pub fn is_ready(self, id: i32) -> bool {
+        self.ready_ids & Self::bit(id) != 0
+    }
+
+    pub fn eliminated(self, id: i32) -> bool {
+        self.survival && self.dead_ids & Self::bit(id) != 0
+    }
+
+    pub fn watching(self, id: i32) -> bool {
+        self.watching_ids & Self::bit(id) != 0
+    }
+
+    pub fn watchers(self, local: Option<i32>, partner: Option<i32>) -> u8 {
+        let mut ids = self.watching_ids;
+        for id in [local, partner].into_iter().flatten() {
+            ids &= !Self::bit(id);
+        }
+        ids.count_ones() as u8
+    }
+
     pub(crate) fn decode(flags: i32, state: i32, end: i32, tick: i32) -> Self {
         // A start countdown can also be marked PAUSED by the server.
         let phase = match state {
@@ -85,6 +160,13 @@ impl Match7 {
             _ => Phase7::Playing,
         };
         Self {
+            players: [0; 2],
+            alive: [0; 2],
+            ready: 0,
+            ready_ids: 0,
+            dead_ids: 0,
+            watching_ids: 0,
+            flag_drop_ticks: [None; 2],
             survival: flags & 4 != 0,
             phase,
             remaining_ticks: (end > tick && phase != Phase7::Playing)
@@ -193,7 +275,7 @@ impl Snapshot {
         let over = state & 1 != 0;
         let sudden_death = state & 2 != 0;
         let race = state & 8 != 0;
-        let countdown = time_limit > 0 && timer <= 0;
+        let countdown = !race && time_limit > 0 && timer <= 0;
         let tick = i64::from(self.tick);
         let elapsed = tick - i64::from(start);
         let ticks = if countdown {
@@ -252,6 +334,12 @@ impl Snapshot {
             .filter(|v| matches!(v, [_, 0..=3, _]) && v[0] >= -1)
     }
 
+    pub fn hide_kill_messages(&self) -> bool {
+        self.race7().is_some_and(|v| v[2] & 1 != 0)
+    }
+    pub fn finish_as_chat(&self) -> bool {
+        self.race7().is_some_and(|v| v[2] & 2 != 0)
+    }
     pub fn race_precision(&self) -> usize {
         self.race7().map_or(2, |v| v[1] as usize)
     }
@@ -611,6 +699,25 @@ mod tests {
             .copied()
             .fold(Message::default(), Message::int)
             .0
+    }
+
+    #[test]
+    fn survival_counts_active_teams_and_excludes_own_watchers() {
+        let mut m = Match7::decode(5, 0, 0, 500);
+        m.add_player(0, 0, 8);
+        m.add_player(127, 1, 16 | 32);
+        m.add_player(1, -1, 8 | 32);
+        m.add_player(2, -1, 32);
+        m.add_player(128, 1, 8 | 32);
+        m.add_player(-1, 0, 8 | 32);
+        assert_eq!(m.players, [1, 1]);
+        assert_eq!(m.alive, [1, 0]);
+        assert_eq!(m.ready, 1);
+        assert!(m.is_ready(0) && !m.is_ready(1));
+        assert!(m.eliminated(127) && !m.eliminated(-1));
+        assert_eq!(m.watchers(None, None), 3);
+        assert_eq!(m.watchers(Some(1), Some(127)), 1);
+        assert_eq!(m.watchers(Some(1), Some(1)), 2);
     }
 
     #[test]

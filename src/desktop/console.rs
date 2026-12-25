@@ -1404,6 +1404,29 @@ impl App {
                 for line in description.lines() {
                     self.console.print(line);
                 }
+                if let Some(s) = self.active_client().snapshot()
+                    && let Some(game) = s.match7()
+                {
+                    let total = game.players[0] + game.players[1];
+                    let count = s
+                        .spectator_count_without(self.partner_client().and_then(Client::snapshot))
+                        .unwrap_or_default();
+                    let mut line = format!(
+                        "0.7    {:?}    players {total}    watching {count}",
+                        game.phase
+                    );
+                    if matches!(
+                        game.phase,
+                        rivive::snapshot::Phase7::Warmup | rivive::snapshot::Phase7::Paused
+                    ) && total > 0
+                    {
+                        line.push_str(&format!("    ready {}/{total}", game.ready));
+                    }
+                    if game.survival {
+                        line.push_str(&format!("    alive {}", game.alive[0] + game.alive[1]));
+                    }
+                    self.console.print(line);
+                }
                 if let Some(rules) = self.active_client().server_settings7() {
                     self.console.print(format!(
                         "0.7    player slots {}    team lock {}    auto balance {}",

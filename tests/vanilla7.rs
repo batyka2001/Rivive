@@ -172,6 +172,11 @@ fn vanilla_deathmatch_modes() -> Result<()> {
                 s.match7().unwrap().phase == Phase7::Playing
                     && s.get(CHARACTER, s.local_id().unwrap()).is_some()
             })?;
+            let s = c.snapshot().unwrap();
+            let m = s.match7().unwrap();
+            assert_eq!(m.players, s.team_sizes().map(|n| n as u8));
+            assert_eq!(m.alive, m.players);
+            assert!(!m.eliminated(s.local_id().unwrap()));
         }
         c.set_spectator(true)?;
         until(&mut c, Some(&mut d), "observer", |c| {
@@ -193,6 +198,20 @@ fn vanilla_deathmatch_modes() -> Result<()> {
                 .spectator_view()
                 .is_some_and(|(target, _)| target == id)
         })?;
+        let spectator = c.snapshot().unwrap().local_id().unwrap();
+        let start = Instant::now();
+        while !d.snapshot().unwrap().match7().unwrap().watching(spectator) {
+            ensure!(
+                start.elapsed() < Duration::from_secs(3),
+                "{mode} missing WATCHING"
+            );
+            c.update(&Input::default())?;
+            d.update_dummy(&Input::default(), &c)?;
+            sleep(Duration::from_millis(2));
+        }
+        let watched = d.snapshot().unwrap();
+        assert_eq!(watched.spectator_count(), Some(1));
+        assert_eq!(watched.spectator_count_without(c.snapshot()), Some(0));
         assert_eq!(c.resyncs + d.resyncs, 0);
     }
     Ok(())
@@ -424,10 +443,16 @@ fn vanilla_ready_countdown_and_balanced_return() -> Result<()> {
             .appearance7(id)
             .is_some_and(|(_, f)| f & 8 != 0)
     };
+    let m = c.snapshot().unwrap().match7().unwrap();
+    assert_eq!(m.ready, 0);
+    assert_eq!(m.players, [1, 1]);
     c.ready_change()?;
     until(&mut c, Some(&mut d), "first ready", |c| {
         ready(c, local) && !ready(c, partner)
     })?;
+    let m = c.snapshot().unwrap().match7().unwrap();
+    assert_eq!(m.ready, 1);
+    assert!(m.is_ready(local) && !m.is_ready(partner));
     d.ready_change()?;
     until(&mut c, Some(&mut d), "countdown", |c| {
         let m = c.snapshot().unwrap().match7().unwrap();
@@ -470,4 +495,46 @@ fn vanilla_ready_countdown_and_balanced_return() -> Result<()> {
     })?;
     assert_eq!(c.resyncs + d.resyncs, 0);
     Ok(())
+}
+
+#[test]
+#[ignore = "requires TEEWORLDS_SERVER, TEEWORLDS_MAPS and loopback UDP"]
+fn vanilla_survival_elimination_and_demo() -> Result<()> {
+    let (server, mut c, _) = configured("lms", "lms1", "sv_countdown 1\nsv_warmup 0")?;
+    let mut d = c.connect_dummy()?;
+    until(&mut c, Some(&mut d), "two survivors", |c| {
+        let s = c.snapshot().unwrap();
+        let m = s.match7().unwrap();
+        m.phase == Phase7::Playing
+            && m.alive == [2, 0]
+            && s.get(CHARACTER, s.local_id().unwrap()).is_some()
+    })?;
+    let local = c.snapshot().unwrap().local_id().unwrap();
+    let demo = server.0.join("survival.demo");
+    c.start_recording(&demo)?;
+    let tick = c.snapshots;
+    until(&mut c, Some(&mut d), "before elimination", |c| {
+        c.snapshots >= tick + 4
+    })?;
+    c.kill()?;
+    let eliminated = |c: &Client| {
+        let m = c.snapshot().unwrap().match7().unwrap();
+        m.players == [2, 0] && m.alive == [1, 0] && m.eliminated(local)
+    };
+    until(&mut c, Some(&mut d), "elimination", eliminated)?;
+    let tick = c.snapshots;
+    until(&mut c, Some(&mut d), "after elimination", |c| {
+        c.snapshots >= tick + 4
+    })?;
+    c.stop_recording()?;
+    let mut replay = Client::open_demo(&demo, Config::default())?;
+    let mut both_alive = false;
+    while replay.step_demo()? {
+        if eliminated(&replay) {
+            assert!(both_alive);
+            return Ok(());
+        }
+        both_alive |= replay.snapshot().unwrap().match7().unwrap().alive == [2, 0];
+    }
+    anyhow::bail!("elimination was missing from the replay")
 }

@@ -29,6 +29,30 @@ struct Nameplate {
     alpha: f32,
 }
 
+// Do not flash the counter for someone cycling through spectator targets.
+// The server tick follows demo playback speed, including pauses and seeks.
+#[derive(Default, Clone, Copy)]
+struct WatchDelay {
+    owner: Option<i32>,
+    start: i32,
+    last: i32,
+}
+
+impl WatchDelay {
+    fn visible(&mut self, owner: Option<i32>, tick: i32, count: u8) -> bool {
+        if count == 0
+            || self.owner != owner
+            || tick < self.last
+            || tick.saturating_sub(self.last) > 50
+        {
+            self.start = tick;
+        }
+        self.owner = owner;
+        self.last = tick;
+        count > 0 && tick.saturating_sub(self.start) >= 50
+    }
+}
+
 pub(super) struct Renderer {
     fx: particles::System,
     pub(super) canvas: Canvas,
@@ -53,6 +77,7 @@ pub(super) struct Renderer {
     direction: Texture,
     priority: Texture,
     spec_cursor: cursor::Samples,
+    watch_delay: std::cell::Cell<WatchDelay>,
 }
 pub(super) fn game_rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect::new(
@@ -73,16 +98,7 @@ pub(super) fn weapon(id: i32) -> Rect {
     }
 }
 pub(super) fn race_time(ms: i64, precise: bool) -> String {
-    let sec = ms / 1000;
-    let mut time = if sec >= 3600 {
-        format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
-    } else {
-        format!("{:02}:{:02}", sec / 60, sec % 60)
-    };
-    if precise {
-        time.push_str(&format!(".{:02}", ms % 1000 / 10));
-    }
-    time
+    rivive::snapshot::format_race_time(ms, if precise { 2 } else { 0 })
 }
 fn visible_split(c: &Client, show_diff: bool) -> Option<&rivive::Split> {
     c.race.split.as_ref().filter(|split| {
@@ -93,17 +109,28 @@ fn visible_split(c: &Client, show_diff: bool) -> Option<&rivive::Split> {
                 < 6
     })
 }
-fn split_text(label: &str, split: &rivive::Split, show_diff: bool) -> String {
+fn split_text(label: &str, split: &rivive::Split, show_diff: bool, digits: usize) -> String {
     let mut msg = label.to_owned();
     if let Some(time) = split.time {
-        msg.push_str(&format!("   {}", race_time(time, true)));
+        msg.push_str(&format!(
+            "   {}",
+            rivive::snapshot::format_race_time(time, digits)
+        ));
     }
     if show_diff {
-        let precision = if split.time.is_some() { 2 } else { 3 };
-        msg.push_str(&format!(
-            "   {:+.precision$}",
-            split.difference as f64 / 1000.
-        ));
+        let precision = if split.time.is_some() {
+            digits.min(3)
+        } else {
+            3
+        };
+        let diff = split.difference.unsigned_abs();
+        let sign = if split.difference < 0 { '-' } else { '+' };
+        msg.push_str(&format!("   {sign}{}", diff / 1000));
+        if precision > 0 {
+            let fraction = format!("{:03}", diff % 1000);
+            msg.push('.');
+            msg.push_str(&fraction[..precision]);
+        }
     }
     msg
 }
@@ -134,6 +161,7 @@ impl Renderer {
                 .collect::<Result<_>>()?,
             direction: canvas.png(include_bytes!("../../assets/arrow.png"))?,
             spec_cursor: Default::default(),
+            watch_delay: Default::default(),
             priority: canvas.png(include_bytes!("../../assets/strong_weak.png"))?,
             hud_sheet: canvas.png(include_bytes!("../../assets/hud.png"))?,
             game: canvas.png(include_bytes!("../../assets/game.png"))?,
@@ -354,13 +382,7 @@ impl Renderer {
         let mut labels = Vec::new();
         let local = s.local_id();
         let z = view.scale;
-        let partner = app.dummy.as_ref().and_then(|d| {
-            if d.active {
-                app.client.as_ref()
-            } else {
-                Some(&d.client)
-            }
-        });
+        let partner = app.partner_client();
         let partner_id = partner
             .and_then(Client::snapshot)
             .and_then(Snapshot::local_id);
@@ -917,10 +939,13 @@ impl Renderer {
             };
             right(&perf, top + 22., font, WHITE);
             let mut map = fit(canvas, &c.map_name, 165., 14);
-            if opt.cl_showhud_spectator_count != 0
-                && let Some(n) = s.spectator_count()
-                && n > 0
-            {
+            let n = s
+                .spectator_count_without(app.partner_client().and_then(Client::snapshot))
+                .unwrap_or_default();
+            let mut delay = self.watch_delay.get();
+            let visible = delay.visible(local, s.tick, n);
+            self.watch_delay.set(delay);
+            if opt.cl_showhud_spectator_count != 0 && visible {
                 map.push_str(&format!("    {} {n}", tr("Spec", "Зрит.")));
             }
             right(&map, top + 41., 14, WHITE);
@@ -958,7 +983,10 @@ impl Renderer {
             for (i, (label, value)) in records.into_iter().enumerate() {
                 if let Some(ms) = value.filter(|&n| n >= 0) {
                     canvas.outlined(
-                        &format!("{label}   {}", race_time(ms, true)),
+                        &format!(
+                            "{label}   {}",
+                            rivive::snapshot::format_race_time(ms, s.race_precision())
+                        ),
                         10.,
                         y + i as f32 * 18.,
                         15,
@@ -1166,7 +1194,7 @@ impl Renderer {
             } else {
                 tr("Checkpoint", "Отсечка")
             };
-            let msg = split_text(label, split, show_diff);
+            let msg = split_text(label, split, show_diff, s.race_precision());
             let width = canvas.width(&msg, 20);
             let y = self.event_top(app, c) + Self::broadcast_height(app, c) + 21.;
             canvas.outlined(
@@ -1247,7 +1275,10 @@ impl Renderer {
                             tr("Finish", "Финиш")
                         };
                         (
-                            format!("{name}   {record}   {}", race_time(*time, true)),
+                            format!(
+                                "{name}   {record}   {}",
+                                rivive::snapshot::format_race_time(*time, s.race_precision())
+                            ),
                             MINT,
                         )
                     }
@@ -1485,6 +1516,20 @@ impl Renderer {
 mod hud_tests {
     use super::*;
     #[test]
+    fn hud_waits_one_second_for_watchers_and_resets_after_switches() {
+        let mut delay = WatchDelay::default();
+        assert!(!delay.visible(Some(1), 200, 1));
+        assert!(!delay.visible(Some(1), 249, 2));
+        assert!(delay.visible(Some(1), 250, 1));
+        assert!(!delay.visible(Some(2), 251, 1));
+        assert!(delay.visible(Some(2), 301, 1));
+        assert!(!delay.visible(Some(2), 230, 1));
+        assert!(!delay.visible(Some(2), 250, 0));
+        assert!(!delay.visible(Some(2), 276, 1));
+        assert!(delay.visible(Some(2), 300, 1));
+    }
+
+    #[test]
     fn checkpoint_hud_keeps_milliseconds_without_making_up_a_time() {
         let mut split = rivive::Split {
             time: None,
@@ -1492,13 +1537,17 @@ mod hud_tests {
             finish: false,
             received: Instant::now(),
         };
-        assert_eq!(split_text("CP", &split, true), "CP   -0.747");
+        assert_eq!(split_text("CP", &split, true, 2), "CP   -0.747");
         split.difference = 1;
-        assert_eq!(split_text("CP", &split, true), "CP   +0.001");
+        assert_eq!(split_text("CP", &split, true, 2), "CP   +0.001");
         split.time = Some(42010);
         split.difference = 540;
-        assert_eq!(split_text("CP", &split, true), "CP   00:42.01   +0.54");
-        assert_eq!(split_text("CP", &split, false), "CP   00:42.01");
+        assert_eq!(split_text("CP", &split, true, 2), "CP   00:42.01   +0.54");
+        assert_eq!(split_text("CP", &split, false, 2), "CP   00:42.01");
+        split.difference = -1999;
+        assert_eq!(split_text("CP", &split, true, 0), "CP   00:42   -1");
+        assert_eq!(split_text("CP", &split, true, 2), "CP   00:42.01   -1.99");
+        assert_eq!(split_text("CP", &split, true, 3), "CP   00:42.010   -1.999");
     }
     #[test]
     fn prefer_scoreboard_latency_and_fall_back_to_rtt() {

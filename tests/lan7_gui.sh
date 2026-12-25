@@ -83,6 +83,7 @@ console status
 console server_info
 console dump_local_console
 cat data/rivive/dumps/local_*.txt >output.txt
+grep -E '0[.]7 +[A-Za-z]+ +players 1 +watching 0' output.txt || { cat output.txt; exit 1; }
 grep -F "Online   tw-0.7+udp://127.0.0.1:$port" output.txt || { cat output.txt; exit 1; }
 if test "$RIVIVE_VANILLA" = 1; then
     grep -F 'score points' output.txt

@@ -31,12 +31,40 @@ impl Snapshot {
         .then_some([zoom, dead, follow])
     }
     pub fn spectator_count(&self) -> Option<u8> {
-        let value = self
+        self.spectator_count_without(None)
+    }
+    pub fn spectator_count_without(&self, partner: Option<&Snapshot>) -> Option<u8> {
+        // DDNet 20.4 reports an aggregate even on 0.7. Vanilla 0.7
+        // marks individual spectators in PlayerInfo instead.
+        let count = self
             .extended(SPEC_COUNT)
             .next()
             .and_then(|(_, v)| v.first())
-            .or_else(|| self.extended(SPEC_INFO).next()?.1.get(4))?;
-        u8::try_from(*value).ok().filter(|n| *n < 128)
+            .or_else(|| self.extended(SPEC_INFO).next()?.1.get(4))
+            .and_then(|n| u8::try_from(*n).ok())
+            .filter(|n| *n < 128);
+        let Some(count) = count else {
+            return self
+                .match7()
+                .map(|m| m.watchers(self.local_id(), partner.and_then(Self::local_id)));
+        };
+        // Only subtract a known follower. A free camera's position alone
+        // cannot tell us whether the server included it in the total.
+        let follows = partner.is_some_and(|other| {
+            let Some((id, _)) = other.spectator_view() else {
+                return false;
+            };
+            id >= 0
+                && Some(id) == self.local_id()
+                && other.local_id().is_some_and(|p| {
+                    p != id
+                        && !self
+                            .extended_get(crate::snapshot::DDNET_PLAYER, p)
+                            .and_then(|v| v.first())
+                            .is_some_and(|flags| flags & 1 != 0)
+                })
+        });
+        Some(count.saturating_sub(u8::from(follows)))
     }
 }
 impl Client {

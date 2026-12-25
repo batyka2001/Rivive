@@ -170,6 +170,23 @@ fn connect_seven() -> Result<()> {
         dummy.update_dummy(&Input::default(), &client)?;
         sleep(Duration::from_millis(2));
     }
+    let observe = Instant::now();
+    while dummy.snapshot().and_then(|s| s.spectator_count()) != Some(1) {
+        ensure!(
+            observe.elapsed() < Duration::from_secs(3),
+            "0.7 spectator count did not reach one"
+        );
+        client.update(&Input::default())?;
+        dummy.update_dummy(&Input::default(), &client)?;
+        sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        dummy
+            .snapshot()
+            .unwrap()
+            .spectator_count_without(client.snapshot()),
+        Some(0)
+    );
     client.stop_recording()?;
     let replay = server.1.join("replay.demo");
     client.save_replay(&replay, 5)?.finish()?;

@@ -217,14 +217,16 @@ impl Client {
                     && (-3..=5).contains(&weapon)
                 {
                     self.stats.kill(killer, victim, weapon);
-                    self.race.push(
-                        self.event_time(),
-                        Notice::Kill {
-                            killer: self.player_name(killer),
-                            victim: self.player_name(victim),
-                            weapon,
-                        },
-                    );
+                    if !self.snapshot().is_some_and(Snapshot::hide_kill_messages) {
+                        self.race.push(
+                            self.event_time(),
+                            Notice::Kill {
+                                killer: self.player_name(killer),
+                                victim: self.player_name(victim),
+                                weapon,
+                            },
+                        );
+                    }
                     if self.snapshot().and_then(Snapshot::local_id) == Some(victim) {
                         self.race.split = None;
                         self.ghost.reset_run();
@@ -300,16 +302,31 @@ impl Client {
                 let server = !r.0.is_empty() && r.int()? == 1;
                 if (0..128).contains(&id) && time > 0 {
                     self.stats.finish(id, time);
-                    self.race.push(
-                        self.event_time(),
-                        Notice::Finish {
-                            name: self.player_name(id),
-                            time,
-                            difference,
-                            personal,
-                            server,
-                        },
-                    );
+                    let name = self.player_name(id);
+                    if let Some(s) = self.snapshot().filter(|s| s.finish_as_chat()) {
+                        let stamp = crate::snapshot::format_race_time(time, s.race_precision());
+                        let suffix = if server {
+                            "  ·  Server record"
+                        } else if personal {
+                            "  ·  PB"
+                        } else {
+                            ""
+                        };
+                        // This is a local notification. Feeding it back through
+                        // chat_message would process the finish twice.
+                        self.echo(&format!("{name}  ·  {stamp}{suffix}"));
+                    } else {
+                        self.race.push(
+                            self.event_time(),
+                            Notice::Finish {
+                                name,
+                                time,
+                                difference,
+                                personal,
+                                server,
+                            },
+                        );
+                    }
                     if server {
                         self.race.server_best = Some(time);
                     }
@@ -525,6 +542,46 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn native_race_notifications_keep_stats_and_local_finish() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let mut c = Client::connect(
+            socket.local_addr()?,
+            Config {
+                sixup: true,
+                ..Default::default()
+            },
+        )?;
+        let mut s = Snapshot::default();
+        s.items.insert(10 << 16, vec![1, 0, 0, 0, 0]);
+        s.attach_race7([-1, 3, 3]);
+        c.stats.update(&s);
+        c.history.push(s);
+        let finish = Message::game(35).int(0).int(61059).int(-30).int(1).int(1);
+        c.net
+            .0
+            .as_mut()
+            .unwrap()
+            .loopback_messages(&socket, &[(Some(1), finish)])?;
+        c.update(&Input::default())?;
+        assert!(c.race.notices.is_empty());
+        assert_eq!(c.race.personal_best, Some(61059));
+        assert_eq!(c.race.server_best, Some(61059));
+        assert!(c.messages.back().unwrap().contains("01:01.059"));
+        assert!(c.race.split.is_some());
+        let kill = Message::game(5).int(0).int(0).int(-2).int(0);
+        c.net
+            .0
+            .as_mut()
+            .unwrap()
+            .loopback_messages(&socket, &[(Some(2), kill)])?;
+        c.update(&Input::default())?;
+        assert!(c.race.split.is_none());
+        assert!(c.race.notices.is_empty());
+        assert_eq!(c.stats(0).unwrap().deaths, 1);
         Ok(())
     }
 

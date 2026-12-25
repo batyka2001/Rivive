@@ -1,24 +1,14 @@
 //! The scoreboard uses its own pointer inside the grabbed window. Clicking
 //! never enters the gameplay button queue, including on the dummy socket.
 use super::{
-    draw::race_time,
     pause::PlayerAction,
     ui::{MINT, MUTED, center, fit, text},
     *,
 };
-use rivive::snapshot::{CHARACTER, Snapshot};
+use rivive::snapshot::{CHARACTER, Snapshot, format_race_time as score_time};
 use winit::event::MouseButton;
 
 const ROWS: usize = 16;
-fn score_time(ms: i64, precision: usize) -> String {
-    let mut time = race_time(ms, false);
-    if precision > 0 {
-        let fraction = format!("{:03}", ms.rem_euclid(1000));
-        time.push('.');
-        time.push_str(&fraction[..precision.min(3)]);
-    }
-    time
-}
 const OPS: [PlayerAction; 3] = [
     PlayerAction::Friend,
     PlayerAction::MuteChat,
@@ -59,6 +49,7 @@ fn rows(s: &Snapshot) -> Vec<(i32, &[i32], Option<i64>)> {
     list.sort_by_key(|&(id, p, time)| {
         (
             p[2] < 0,
+            s.match7().is_some_and(|m| m.eliminated(id)),
             if timed {
                 time.unwrap_or(i64::MAX)
             } else {
@@ -414,7 +405,11 @@ impl Renderer {
             let name = s.name(id);
             let clan = s.clan(id);
             let friend = a.browser.friends.contains(&name, &clan);
-            let color = if friend {
+            let game = s.match7();
+            let eliminated = game.is_some_and(|m| m.eliminated(id));
+            let color = if eliminated {
+                MUTED
+            } else if friend {
                 MINT
             } else if p[2] < 0 {
                 MUTED
@@ -431,6 +426,22 @@ impl Renderer {
                 0,
             );
             let mut label = String::new();
+            if eliminated {
+                label.push_str(tr("[Out] ", "[Выбыл] "));
+            } else if p[2] >= 0
+                && let Some(m) = game
+                && matches!(
+                    m.phase,
+                    rivive::snapshot::Phase7::Warmup | rivive::snapshot::Phase7::Paused
+                )
+                && m.remaining_ticks.is_none()
+            {
+                label.push_str(if m.is_ready(id) {
+                    tr("[Ready] ", "[Готов] ")
+                } else {
+                    tr("[Wait] ", "[Ждёт] ")
+                });
+            }
             if friend {
                 label.push_str("♥ ");
             }

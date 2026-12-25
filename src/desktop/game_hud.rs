@@ -168,6 +168,17 @@ impl Renderer {
                     seconds.to_string()
                 };
                 middle(&value, y + 34., 28, WHITE);
+            } else if let Some(game) = s.match7()
+                && matches!(game.phase, Phase7::Warmup | Phase7::Paused)
+                && game.players != [0, 0]
+            {
+                let total = game.players[0] + game.players[1];
+                middle(
+                    &format!("{}  {}/{total}", tr("Ready", "Готовы"), game.ready),
+                    y + 30.,
+                    20,
+                    MINT,
+                );
             }
         }
         if info.teams && !info.over && app.hud.cl_warning_teambalance != 0 {
@@ -431,6 +442,34 @@ impl Renderer {
                     );
                 }
             }
+        }
+        if let Some(game) = s
+            .match7()
+            .filter(|m| m.survival && m.phase == Phase7::Playing)
+        {
+            let [red, blue] = game.alive;
+            let out = s.local_id().is_some_and(|id| game.eliminated(id));
+            let label = if out {
+                tr("Out · Alive", "Выбыл · Живы")
+            } else {
+                tr("Alive", "В игре")
+            };
+            let counts = if s.round_info().is_some_and(|r| r.teams) {
+                format!("{red}  :  {blue}")
+            } else {
+                (red + blue).to_string()
+            };
+            canvas.rounded(Rect::new(x, y - 29., 234., 27.), 7., BLACK.with_alpha(0.55));
+            text(
+                canvas,
+                label,
+                x + 12.,
+                y - 10.,
+                16,
+                if out { MUTED } else { WHITE },
+            );
+            center(canvas, &counts, x + 165., y - 10., 16, MINT);
+            return y - 35.;
         }
         y - 6.
     }

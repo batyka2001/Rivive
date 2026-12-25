@@ -331,6 +331,16 @@ impl App {
         }
     }
 
+    pub(super) fn partner_client(&self) -> Option<&Client> {
+        let d = self.dummy.as_ref()?;
+        let other = if d.active {
+            self.client.as_ref()?
+        } else {
+            &d.client
+        };
+        Some(other)
+    }
+
     pub(super) fn dummy_reset(&mut self) {
         self.dummy_settings.release();
         if let Some(d) = &mut self.dummy {

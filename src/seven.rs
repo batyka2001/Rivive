@@ -472,9 +472,7 @@ impl Session {
         }
         let [flags, limit, time, total, round] = game;
         let data = raw.objects(6).next().map(|(_, v)| v).unwrap_or(&[0; 3]);
-        frame.match7 = Some(crate::snapshot::Match7::decode(
-            flags, data[1], data[2], raw.tick,
-        ));
+        let mut game7 = crate::snapshot::Match7::decode(flags, data[1], data[2], raw.tick);
         let mut state = ((data[1] & 8) >> 3) | (data[1] & 2) | ((data[1] & 16) >> 2);
         let mut timer = if data[1] & 33 != 0 {
             data[2].saturating_sub(raw.tick)
@@ -494,8 +492,17 @@ impl Session {
             0,
             vec![flags & 3, state, data[0], timer, limit, time, total, round],
         );
+        let flag_data = raw.objects(8).next().map(|(_, f)| f);
+        if let Some(f) = flag_data.filter(|_| flags & 2 != 0) {
+            for team in 0..2 {
+                let dropped = f[team + 2];
+                if f[team] == -1 && (1..=raw.tick).contains(&dropped) {
+                    game7.flag_drop_ticks[team] = Some(dropped);
+                }
+            }
+        }
         if let Some((_, v)) = raw.objects(7).next() {
-            let f = raw.objects(8).next().map(|(_, f)| f).unwrap_or(&[-3, -3]);
+            let f = flag_data.unwrap_or(&[-3, -3]);
             put(7, 0, vec![v[0], v[1], f[0], f[1]]);
         }
         for (&cid, p) in profiles {
@@ -537,17 +544,15 @@ impl Session {
                         }
                     }
                 }
-                11 => put(
-                    10,
-                    id,
-                    vec![
-                        i32::from(Some(id) == local),
+                11 if id < 128 => {
+                    let team = profiles.get(&id).map_or(0, |p| p.team);
+                    game7.add_player(id, team, v[0]);
+                    put(
+                        10,
                         id,
-                        profiles.get(&id).map_or(0, |p| p.team),
-                        v[1],
-                        v[2],
-                    ],
-                ),
+                        vec![i32::from(Some(id) == local), id, team, v[1], v[2]],
+                    );
+                }
                 17..=20 => put(kind - 3, id, v.clone()),
                 21 => put(19, id, v.clone()),
                 22 if (0..128).contains(&v[2])
@@ -581,6 +586,7 @@ impl Session {
                 _ => {}
             }
         }
+        frame.match7 = Some(game7);
         // Native race scores are milliseconds (-1 means no finish). A
         // vanilla 0.7 server need not send any DDNet-specific objects.
         let race = raw.objects(24).next().and_then(|(_, data)| match data {
@@ -634,6 +640,33 @@ mod tests {
             assert_eq!(frame.spectator_flag(), expected);
         }
     }
+    #[test]
+    fn native_drop_ticks_and_race_clock_survive_normalization() {
+        let mut raw = Snapshot::default();
+        raw.tick = 1300;
+        raw.items.insert(7 << 16, vec![1, 2]);
+        raw.items.insert(8 << 16, vec![-1, -1, 50, 9000]);
+        let normalize = |s: &Snapshot, flags| {
+            Session::normalize(
+                s,
+                &BTreeMap::new(),
+                Some(0),
+                [flags, 0, 10, 0, 0],
+                &mut BTreeMap::new(),
+                false,
+            )
+        };
+        let ctf = normalize(&raw, 3);
+        assert_eq!(ctf.match7().unwrap().flag_drop_ticks, [Some(50), None]);
+        assert!(ctf.round_info().unwrap().countdown);
+        raw.items.insert(23 << 16, vec![1200]);
+        let race = normalize(&raw, 8);
+        assert_eq!(race.match7().unwrap().flag_drop_ticks, [None; 2]);
+        let info = race.round_info().unwrap();
+        assert!(!info.countdown);
+        assert_eq!(info.clock_ms, Some(2000));
+    }
+
     #[test]
     fn race_milliseconds_survive_normalization_and_record6() -> Result<()> {
         let mut raw = Snapshot::default();
