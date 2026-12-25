@@ -58,6 +58,18 @@ pub(super) const COMMANDS: &[&str] = &[
     "editor_save_as",
     "editor_save_copy",
     "editor_test",
+    "editor_add_tile_layer",
+    "editor_set_tile",
+    "editor_add_quad_layer",
+    "editor_add_quad",
+    "editor_add_image",
+    "editor_add_sound",
+    "editor_add_env",
+    "editor_add_env_point",
+    "editor_add_sound_layer",
+    "editor_add_sound_source",
+    "editor_tune_zone",
+    "editor_zone_list",
     "quit",
     "restart",
     "exit",
@@ -1647,6 +1659,23 @@ impl App {
             | "editor_backup" | "editor_backups" | "editor_recover" => {
                 self.editor_command(&name, binds::unquote(arg))?;
                 self.console.print(name);
+            }
+            "editor_add_tile_layer"
+            | "editor_set_tile"
+            | "editor_add_quad_layer"
+            | "editor_add_quad"
+            | "editor_add_image"
+            | "editor_add_sound"
+            | "editor_add_env"
+            | "editor_add_env_point"
+            | "editor_add_sound_layer"
+            | "editor_add_sound_source"
+            | "editor_tune_zone"
+            | "editor_zone_list" => {
+                let out = self.editor_art_command(&name, arg)?;
+                for line in out.lines() {
+                    self.console.print(line);
+                }
             }
             "connect" => {
                 ensure!(self.editor.is_none(), "close editor first");

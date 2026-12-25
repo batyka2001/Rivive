@@ -24,17 +24,17 @@ impl PhysicsLayer {
             _ => 4,
         }
     }
-    fn flag(self) -> usize {
+    pub(super) fn flag(self) -> usize {
         1 << (self as usize)
     }
-    fn field(self, version: usize) -> usize {
+    pub(super) fn field(self, version: usize) -> usize {
         if self == Game {
             14
         } else {
             (if version == 2 { 14 } else { 17 }) + self as usize
         }
     }
-    fn read(self, m: &Map) -> &[u8] {
+    pub(super) fn read(self, m: &Map) -> &[u8] {
         match self {
             Game => &m.tiles,
             Tele => m.tele.as_flattened(),
