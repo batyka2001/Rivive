@@ -278,6 +278,17 @@ impl Client {
                 self.teams = teams;
                 self.prediction.take();
             }
+            crate::demo::CHECKPOINT7
+                if self.playback.is_some()
+                    && self.snapshot().and_then(Snapshot::match7).is_some() =>
+            {
+                self.race.split = Some(Split {
+                    time: None,
+                    difference: i64::from(r.int()?),
+                    finish: false,
+                    received: self.event_time(),
+                });
+            }
             TIME => {
                 let (time, difference, finish) = (r.int()?, r.int()?, r.int()?);
                 if time >= 0 && matches!(finish, 0 | 1) {

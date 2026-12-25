@@ -322,7 +322,7 @@ impl App {
                     None => format!("{cmd}  —"),
                 })
             }
-            "demo_clip" => {
+            "demo_clip" | "demo_clip6" => {
                 let mut args: Vec<_> = arg.split_whitespace().collect();
                 let chat = !(matches!(args.len(), 2 | 4) && args.last() == Some(&"nochat"));
                 if !chat {
@@ -331,11 +331,17 @@ impl App {
                 let (name, range) = match args.as_slice() {
                     [name] => (*name, None),
                     [from, to, name] => (*name, Some((from.parse()?, to.parse()?))),
-                    _ => anyhow::bail!("demo_clip [start end] name [nochat]"),
+                    _ => anyhow::bail!("{cmd} [start end] name [nochat]"),
                 };
                 let path = demo_path(name)?;
                 fs::create_dir_all(directory()?)?;
-                if let Some((start, end)) = range {
+                if cmd == "demo_clip6" {
+                    let [a, b] = c.demo_slice();
+                    let duration = c.playback().context("no demo")?.duration;
+                    let marked = (a.is_some() || b.is_some())
+                        .then(|| (a.unwrap_or(0.), b.unwrap_or(duration)));
+                    c.export_demo6(&path, range.or(marked), chat)?;
+                } else if let Some((start, end)) = range {
                     c.clip_demo(&path, start, end, chat)?;
                 } else {
                     c.clip_marked_demo(&path, chat)?;

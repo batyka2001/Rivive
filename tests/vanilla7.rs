@@ -332,6 +332,23 @@ fn vanilla_ctf_settings_chat_and_teams() -> Result<()> {
         }
     }
     assert_eq!(flags, [Flag::Red, Flag::Blue]);
+    let converted = work.join("ctf6.demo");
+    replay.export_demo6(&converted, None, false)?;
+    let mut legacy = Client::open_demo(&converted, Config::default())?;
+    let mut converted_flags = Vec::new();
+    while legacy.step_demo()? {
+        if let Some(flag) = legacy.snapshot().unwrap().spectator_flag()
+            && converted_flags.last() != Some(&flag)
+        {
+            converted_flags.push(flag);
+        }
+    }
+    assert_eq!(converted_flags, flags);
+    assert!(
+        !legacy.messages.iter().any(|m| m.contains("private pair")
+            || m.contains("joined")
+            || m.contains("Teams were"))
+    );
     for text in [
         "entered and joined the blue team",
         "left the game",
@@ -425,7 +442,7 @@ fn vanilla_flag_capture_in_both_directions() -> Result<()> {
 #[test]
 #[ignore = "requires TEEWORLDS_SERVER, TEEWORLDS_MAPS and loopback UDP"]
 fn vanilla_ready_countdown_and_balanced_return() -> Result<()> {
-    let (_server, mut c, _) = configured(
+    let (server, mut c, _) = configured(
         "tdm",
         "dm1",
         "sv_player_ready_mode 1\nsv_warmup -1\nsv_countdown 2",
@@ -446,6 +463,8 @@ fn vanilla_ready_countdown_and_balanced_return() -> Result<()> {
     let m = c.snapshot().unwrap().match7().unwrap();
     assert_eq!(m.ready, 0);
     assert_eq!(m.players, [1, 1]);
+    let legacy = server.0.join("ready6.demo");
+    c.start_recording_legacy(&legacy)?;
     c.ready_change()?;
     until(&mut c, Some(&mut d), "first ready", |c| {
         ready(c, local) && !ready(c, partner)
@@ -461,6 +480,26 @@ fn vanilla_ready_countdown_and_balanced_return() -> Result<()> {
     until(&mut c, Some(&mut d), "match started", |c| {
         c.snapshot().unwrap().match7().unwrap().phase == Phase7::Playing
     })?;
+    c.stop_recording()?;
+    let mut reader = rivive::demo::Demo::open(&legacy)?;
+    assert!(reader.net_version.starts_with("0.6"));
+    let mut saw_ready = false;
+    let mut countdown = Vec::new();
+    let mut started = false;
+    while let Some(frame) = reader.next_frame()? {
+        let s = frame.snapshot;
+        let m = s.match7().context("missing record6 state")?;
+        if m.phase == Phase7::Warmup && m.ready == 1 {
+            assert!(m.is_ready(local) && !m.is_ready(partner));
+            saw_ready = true;
+        }
+        if m.phase == Phase7::Starting {
+            countdown.push(s.tick + m.remaining_ticks.context("countdown missing")?);
+        }
+        started |= m.phase == Phase7::Playing;
+    }
+    assert!(saw_ready && countdown.len() > 2 && started);
+    assert!(countdown.windows(2).all(|ticks| ticks[0] == ticks[1]));
     d.set_spectator(true)?;
     until(&mut c, Some(&mut d), "blue left", |c| {
         c.snapshot().unwrap().team_sizes() == [1, 0]
@@ -528,13 +567,19 @@ fn vanilla_survival_elimination_and_demo() -> Result<()> {
     })?;
     c.stop_recording()?;
     let mut replay = Client::open_demo(&demo, Config::default())?;
-    let mut both_alive = false;
-    while replay.step_demo()? {
-        if eliminated(&replay) {
-            assert!(both_alive);
-            return Ok(());
+    let converted = server.0.join("lms6.demo");
+    replay.export_demo6(&converted, None, true)?;
+    for mut replay in [replay, Client::open_demo(&converted, Config::default())?] {
+        let mut both_alive = false;
+        while replay.step_demo()? {
+            if eliminated(&replay) {
+                break;
+            }
+            both_alive |= replay.snapshot().unwrap().match7().unwrap().alive == [2, 0];
         }
-        both_alive |= replay.snapshot().unwrap().match7().unwrap().alive == [2, 0];
+        assert!(both_alive && eliminated(&replay));
+        replay.seek_demo(0.)?;
+        assert_eq!(replay.snapshot().unwrap().match7().unwrap().alive, [2, 0]);
     }
-    anyhow::bail!("elimination was missing from the replay")
+    Ok(())
 }

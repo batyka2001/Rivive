@@ -70,14 +70,17 @@ impl Demo {
         &mut self,
         path: &Path,
         map: &[u8],
-        start: f64,
-        end: f64,
+        range: Option<(f64, f64)>,
         chat: bool,
+        legacy: bool,
     ) -> Result<()> {
+        let seven = self.seven.is_some();
+        ensure!(!legacy || seven, "conversion requires a 0.7 demo");
         let first = self.first_tick();
         let duration = f64::from(self.last_tick() - first) / 50.;
+        let (start, end) = range.unwrap_or((0., duration));
         ensure!(
-            start >= 0. && start < end && end <= duration,
+            range.is_none() || (start >= 0. && start < end && end <= duration),
             "invalid demo interval"
         );
         let begin = first + (start * 50. - 1e-7).ceil() as i32;
@@ -85,32 +88,61 @@ impl Demo {
         let saved = (self.cursor, self.base.take());
         let result = export(path, |temp| {
             self.seek_raw(begin);
+            // Never mutate the session driving playback. In particular its
+            // roster, damage counters and tuning may be one frame ahead.
+            let mut translator = legacy.then(crate::seven::Session::default);
             let mut writer: Option<Recorder> = None;
+            let mut local = None;
             while self.next_tick().is_some_and(|t| t <= stop) {
-                let frame = self.next_raw()?.context("missing demo frame")?;
+                let mut frame = self.next_raw()?.context("missing demo frame")?;
+                if seven && writer.is_none() {
+                    local = crate::seven::Session::demo_perspective(&frame.snapshot, local);
+                    // The new first frame has no predecessor to inherit from.
+                    // Write the resolved perspective only to the clip copy.
+                    if frame.snapshot.tick >= begin
+                        && let Some(id) = local
+                        && let Some([bit @ 0, ..]) = frame
+                            .snapshot
+                            .items
+                            .get_mut(&((13 << 16) | id))
+                            .map(Vec::as_mut_slice)
+                    {
+                        *bit = 1;
+                    }
+                }
                 if frame.snapshot.tick < begin {
                     continue;
                 }
                 if writer.is_none() {
-                    let mut rec = Recorder::create_as(
+                    let state = self.raw_state_before(frame.snapshot.tick)?;
+                    frame.messages.splice(..0, state);
+                }
+                frame.messages.retain(|msg| {
+                    msg.first().is_some_and(|&tag| tag & 1 == 0) && (chat || !chat_only(msg, seven))
+                });
+                if let Some(session) = &mut translator {
+                    session.play_frame(&mut frame)?;
+                }
+                if writer.is_none() {
+                    let rec = Recorder::create_as(
                         temp,
                         &self.map_name,
                         map,
                         &frame.snapshot,
                         self.kind == "server",
-                        self.seven.is_some(),
+                        seven && !legacy,
                     )?;
-                    for msg in self.raw_state_before(frame.snapshot.tick)? {
-                        rec.message(&msg)?;
-                    }
                     writer = Some(rec);
                 }
                 let rec = writer.as_mut().unwrap();
                 rec.snapshot(&frame.snapshot)?;
                 for msg in frame.messages {
-                    if msg.first().is_some_and(|&tag| tag & 1 == 0)
-                        && (chat || !chat_only(&msg, self.seven.is_some()))
-                    {
+                    if legacy {
+                        // Translated game events may generate chat as well as sound.
+                        if chat || !chat_only(&msg, false) {
+                            rec.translated_message(&msg)?;
+                        }
+                    } else {
                         rec.message(&msg)?;
                     }
                 }

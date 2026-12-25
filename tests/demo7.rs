@@ -163,3 +163,140 @@ fn markers_do_not_get_stuck_within_ten_ticks() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn export_legacy_preserves_frames_tuning_and_playback_position() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("legacy-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir)?;
+    let path = dir.join("compat.demo");
+    let clean = dir.join("silent.demo");
+    let mut c = Client::open_demo(Path::new(SAMPLE), settings())?;
+    c.seek_demo(2.5)?;
+    let before = c.snapshot().unwrap().tick;
+    c.export_demo6(&path, None, true)?;
+    let bytes = fs::read(&path)?;
+    assert!(c.export_demo6(&path, None, false).is_err());
+    assert_eq!(fs::read(&path)?, bytes);
+    assert!(c.export_demo6(&clean, Some((4., 1.)), true).is_err());
+    assert!(!clean.exists());
+    c.export_demo6(&clean, Some((1., 6.5)), false)?;
+    assert_eq!(c.snapshot().unwrap().tick, before);
+    assert_eq!(c.playback().unwrap().seconds, 2.5);
+    c.seek_demo_frame(true)?;
+    assert!(c.snapshot().unwrap().tick > before);
+    let mut native = Demo::open(Path::new(SAMPLE))?;
+    let mut legacy = Demo::open(&path)?;
+    assert!(legacy.net_version.starts_with("0.6"));
+    assert_eq!(legacy.kind, native.kind);
+    assert_eq!(legacy.frame_count(), native.frame_count());
+    assert_eq!(legacy.markers, native.markers);
+    assert_eq!(legacy.sha, native.sha);
+    assert_eq!(legacy.map, fs::read("tests/fixtures/Tutorial.map")?);
+    while let Some(frame) = native.next_frame()? {
+        let a = frame.snapshot;
+        let b = legacy
+            .next_frame()?
+            .context("missing legacy frame")?
+            .snapshot;
+        assert_eq!(b.tick, a.tick);
+        assert_eq!(b.local_id(), a.local_id());
+        assert_eq!(b.match7(), a.match7());
+        assert_eq!(b.spectator_view(), a.spectator_view());
+        assert_eq!(b.get(6, 0), a.get(6, 0));
+        for (id, info) in a.objects(rivive::snapshot::PLAYER_INFO) {
+            assert_eq!(b.get(rivive::snapshot::PLAYER_INFO, id), Some(info));
+            assert_eq!(b.name(id), a.name(id));
+            assert_eq!(b.appearance7(id), a.appearance7(id));
+            assert_eq!(
+                b.get(rivive::snapshot::CHARACTER, id),
+                a.get(rivive::snapshot::CHARACTER, id)
+            );
+        }
+    }
+    assert!(legacy.next_frame()?.is_none());
+    let mut short = Demo::open(&clean)?;
+    assert!(short.first_tick() >= native.first_tick() + 50);
+    assert!(short.last_tick() <= native.first_tick() + 325);
+    while let Some(frame) = short.next_frame()? {
+        assert!(!frame.messages.iter().any(|m| m.first() == Some(&6)));
+    }
+    for (demo, chat) in [(&path, true), (&clean, false)] {
+        let mut replay = Client::open_demo(demo, Config::default())?;
+        assert!(!replay.playback().unwrap().seven);
+        assert!(
+            replay
+                .export_demo6(&dir.join("again.demo"), None, true)
+                .is_err()
+        );
+        assert!(!dir.join("again.demo").exists());
+        for time in [0., 5., 0.] {
+            replay.seek_demo(time)?;
+            for (key, value) in [("gravity", 0.73), ("shotgun_strength", 12.5)] {
+                assert_eq!(
+                    replay.tuning_parameters().find(|p| p.0 == key).unwrap().1,
+                    value
+                );
+            }
+        }
+        while replay.step_demo()? {}
+        assert_eq!(
+            replay
+                .messages
+                .iter()
+                .any(|m| m.contains("Native seven chat")),
+            chat
+        );
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn convert_cli_filters_full_chat_and_refuses_overwrites() -> Result<()> {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("convert-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir)?;
+    for chat in [true, false] {
+        let path = dir.join(if chat { "all.demo" } else { "clean.demo" });
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rivive"));
+        command
+            .args(["--maps", "tests/fixtures", "--convert-demo6", SAMPLE])
+            .arg(&path);
+        if !chat {
+            command.arg("--no-demo-chat");
+        }
+        let status = command.output()?;
+        assert!(
+            status.status.success(),
+            "{}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        let saved = fs::read(&path)?;
+        assert!(!command.output()?.status.success());
+        assert_eq!(fs::read(&path)?, saved);
+        let mut demo = Demo::open(&path)?;
+        let mut messages = 0;
+        while let Some(frame) = demo.next_frame()? {
+            messages += frame
+                .messages
+                .iter()
+                .filter(|m| m.first() == Some(&6))
+                .count();
+        }
+        assert_eq!(messages > 0, chat);
+        if let Some(reader) = std::env::var_os("DDNET_DEMO_EXTRACT_CHAT") {
+            let result = Command::new(reader)
+                .current_dir(&dir)
+                .arg(path.file_name().unwrap())
+                .output()?;
+            assert!(result.status.success());
+            let text = String::from_utf8_lossy(&result.stdout);
+            assert_eq!(text.contains("NativeSeven: Native seven chat"), chat);
+            if !chat {
+                assert!(!text.contains("chat:"), "{text}");
+            }
+        }
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

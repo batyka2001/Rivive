@@ -18,6 +18,7 @@ use std::{
 mod clip;
 mod timeline;
 pub(crate) use clip::export;
+pub(crate) const CHECKPOINT7: uuid::Uuid = uuid::uuid!("524c1c58-6800-405c-a079-843ae72fd3e3");
 pub(crate) const TEAMS: uuid::Uuid = uuid::uuid!("a091961a-95e8-3744-bb60-5eac9bd563c6");
 const MAGIC: &[u8; 7] = b"TWDEMO\0";
 const SHA_ID: [u8; 16] = [
@@ -157,6 +158,12 @@ impl Recorder {
         if self.key >= 0 && s.tick <= self.base.tick {
             return Ok(());
         }
+        let stored = if self.seven {
+            std::borrow::Cow::Borrowed(s)
+        } else {
+            s.for_legacy_demo()?
+        };
+        let s = stored.as_ref();
         let delta = if self.key >= 0 && s.tick - self.key <= 250 {
             s.pack_delta(&self.base, sizes(self.seven))
         } else {
@@ -184,12 +191,27 @@ impl Recorder {
             self.out.flush()?;
             self.flushed = s.tick;
         }
-        self.base.clone_from(s);
+        self.base = stored.into_owned();
         if self.startup_frames > 0 {
             self.startup_frames -= 1;
             if self.startup_frames == 0 {
                 self.flush_chat()?;
             }
+        }
+        Ok(())
+    }
+    pub(crate) fn translated_message(&mut self, raw: &[u8]) -> Result<()> {
+        self.message(&crate::seven::legacy_demo_message(raw)?)?;
+        // A 0.6 client reads the standard centisecond split. Rivive can
+        // also recover the signed millisecond value without inventing a time.
+        let mut r = Reader(raw);
+        if r.int()? == crate::seven::CHECKPOINT << 1 {
+            self.message(
+                &Message::game(0)
+                    .bytes(CHECKPOINT7.as_bytes())
+                    .int(r.int()?)
+                    .0,
+            )?;
         }
         Ok(())
     }
@@ -467,6 +489,8 @@ impl Demo {
         };
         if let Some(session) = &mut self.seven {
             session.play_frame(&mut frame)?;
+        } else {
+            frame.snapshot.restore_demo_match();
         }
         Ok(Some(frame))
     }
@@ -542,6 +566,42 @@ mod tests {
     use crate::{Client, Config};
 
     #[test]
+    fn clip_start_during_dummy_handoff_keeps_the_previous_local_tee() -> Result<()> {
+        let mut source = Demo::open(Path::new("tests/fixtures/ddnet7_81a2cb137.demo"))?;
+        let map = std::fs::read("tests/fixtures/Tutorial.map")?;
+        let dir = std::env::temp_dir().join(format!("handoff-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir)?;
+        let path = dir.join("handoff.demo");
+        let initial = source.next_raw()?.unwrap().snapshot;
+        let mut rec = Recorder::create_as(&path, "Tutorial", &map, &initial, false, true)?;
+        let mut handoff = source.next_raw()?.unwrap().snapshot;
+        handoff.items.get_mut(&(13 << 16)).unwrap()[0] = 0;
+        rec.snapshot(&handoff)?;
+        let last = source.next_raw()?.unwrap().snapshot;
+        rec.snapshot(&last)?;
+        rec.finish()?;
+        drop(rec);
+        let mut c = Client::open_demo(&path, Config::default())?;
+        let start = f64::from(handoff.tick - initial.tick) / 50.;
+        let end = f64::from(last.tick - initial.tick) / 50.;
+        c.seek_demo(start)?;
+        assert_eq!(c.snapshot().unwrap().local_id(), Some(0));
+        for legacy in [true, false] {
+            let cut = dir.join(format!("clip-{legacy}.demo"));
+            if legacy {
+                c.export_demo6(&cut, Some((start, end)), true)?;
+            } else {
+                c.clip_demo(&cut, start, end, true)?;
+            }
+            let frame = Demo::open(&cut)?.next_frame()?.unwrap();
+            assert_eq!(frame.snapshot.tick, handoff.tick);
+            assert_eq!(frame.snapshot.local_id(), Some(0));
+        }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn native_checkpoint_survives_playback_and_seeking() -> Result<()> {
         let mut source = Demo::open(Path::new("tests/fixtures/ddnet7_81a2cb137.demo"))?;
         let map = std::fs::read("tests/fixtures/Tutorial.map")?;
@@ -559,13 +619,19 @@ mod tests {
         let client = Client::open_demo(&path, Config::default());
         let _ = std::fs::remove_file(&path);
         let mut c = client?;
-        for _ in 0..2 {
-            assert!(c.race.split.is_none());
-            while c.race.split.is_none() && c.step_demo()? {}
-            let split = c.race.split.as_ref().context("missing checkpoint")?;
-            assert_eq!(split.time, None);
-            assert_eq!(split.difference, -747);
-            c.seek_demo(0.)?;
+        let converted = path.with_extension("legacy.demo");
+        c.export_demo6(&converted, None, true)?;
+        let legacy = Client::open_demo(&converted, Config::default());
+        let _ = std::fs::remove_file(converted);
+        for mut c in [c, legacy?] {
+            for _ in 0..2 {
+                assert!(c.race.split.is_none());
+                while c.race.split.is_none() && c.step_demo()? {}
+                let split = c.race.split.as_ref().context("missing checkpoint")?;
+                assert_eq!(split.time, None);
+                assert_eq!(split.difference, -747);
+                c.seek_demo(0.)?;
+            }
         }
         Ok(())
     }

@@ -82,24 +82,25 @@ impl Session {
         Ok(frame)
     }
 
+    // Two snapshots can straddle the initial Dummy handshake with no
+    // local bit set. Only keep the last player while both objects exist.
+    pub(crate) fn demo_perspective(raw: &Snapshot, previous: Option<i32>) -> Option<i32> {
+        raw.objects(13)
+            .find_map(|(id, data)| (data.first() == Some(&1)).then_some(id))
+            .or_else(|| {
+                previous.filter(|id| raw.get(13, *id).is_some() && raw.get(11, *id).is_some())
+            })
+    }
+
     pub(crate) fn play_frame(&mut self, frame: &mut Frame) -> Result<()> {
         let raw = &frame.snapshot;
         // Each decoded frame is authoritative, including dropped players.
-        let previous = self.local.take();
+        self.local = Self::demo_perspective(raw, self.local);
         self.profiles.clear();
         for (id, v) in raw.objects(13) {
             ensure!(id < 128, "invalid 0.7 demo player id");
             let profile = Profile::from_demo(v)?;
-            if v[0] != 0 {
-                self.local = Some(id);
-            }
             self.profiles.insert(id, profile);
-        }
-        // Two snapshots can straddle the initial Dummy handshake with no
-        // local bit set. Retain the last visible tee until the new bit arrives.
-        if self.local.is_none() {
-            self.local =
-                previous.filter(|id| self.profiles.contains_key(id) && raw.get(11, *id).is_some());
         }
         if let Some((_, game)) = raw.objects(14).next() {
             self.game = game.try_into()?;

@@ -16,6 +16,7 @@ struct Cut {
     cursor: usize,
     selected: bool,
     remove_chat: bool,
+    legacy: Option<bool>,
     video: bool,
     resume: bool,
     begin: f64,
@@ -38,19 +39,26 @@ struct Dialog {
     outer: Rect,
     input: Rect,
     filter: Rect,
+    legacy: Rect,
     movie: Rect,
     cancel: Rect,
     save: Rect,
 }
 impl Dialog {
-    fn new(size: Vec2) -> Self {
+    fn new(size: Vec2, seven: bool) -> Self {
         let w = (size.x - 28.).clamp(260., 480.);
         let x = (size.x - w) / 2.;
         let y = (size.y - 300.) / 2.;
         Self {
             outer: Rect::new(x, y, w, 300.),
             input: Rect::new(x + 20., y + 82., w - 40., 38.),
-            filter: Rect::new(x + 20., y + 132., w - 40., 32.),
+            filter: Rect::new(
+                x + 20.,
+                y + 132.,
+                if seven { w / 2. - 20. } else { w - 40. },
+                32.,
+            ),
+            legacy: Rect::new(x + w / 2., y + 132., w / 2. - 20., 32.),
             movie: Rect::new(x + 20., y + 167., w - 40., 32.),
             cancel: Rect::new(x + 20., y + 240., w / 2. - 25., 40.),
             save: Rect::new(x + w / 2. + 5., y + 240., w / 2. - 25., 40.),
@@ -67,7 +75,7 @@ impl App {
             return false;
         };
         let keys = &self.keys;
-        let d = Dialog::new(keys.size);
+        let d = Dialog::new(keys.size, cut.legacy.is_some());
         let click = |r: Rect| keys.focused && keys.clicked() && r.contains(keys.cursor);
         let mut done = keys.pressed(KeyCode::Escape) || click(d.cancel);
         let mut video = None;
@@ -75,6 +83,11 @@ impl App {
             keys.edit_at(&mut cut.name, &mut cut.cursor, 128, &mut cut.selected);
             if click(d.filter) {
                 cut.remove_chat ^= true;
+            }
+            if click(d.legacy)
+                && let Some(legacy) = &mut cut.legacy
+            {
+                *legacy ^= true;
             }
             if click(d.movie) {
                 cut.video ^= true;
@@ -87,7 +100,11 @@ impl App {
                     let name = cut.name.trim();
                     let path = demo_path(name)?;
                     fs::create_dir_all(directory()?)?;
-                    c.clip_demo(&path, cut.begin, cut.end, !cut.remove_chat)?;
+                    if cut.legacy == Some(true) {
+                        c.export_demo6(&path, Some((cut.begin, cut.end)), !cut.remove_chat)?;
+                    } else {
+                        c.clip_demo(&path, cut.begin, cut.end, !cut.remove_chat)?;
+                    }
                     Ok(path)
                 })();
                 match path {
@@ -185,6 +202,7 @@ impl App {
                 cursor: name.len(),
                 selected: true,
                 remove_chat: false,
+                legacy: info.seven.then_some(false),
                 video: false,
                 resume: !info.paused,
                 begin,
@@ -367,7 +385,7 @@ impl Panel {
     }
     pub(super) fn draw_cut(&self, c: &Canvas, app: &App) {
         let Some(cut) = &self.cut else { return };
-        let d = Dialog::new(c.size);
+        let d = Dialog::new(c.size, cut.legacy.is_some());
         let tr = language(app.ru);
         let m = app.keys.cursor;
         let (x, y, w) = (d.outer.x, d.outer.y, d.outer.w);
@@ -403,6 +421,9 @@ impl Panel {
             c.draw_rectangle(d.input.x + 10. + offset, d.input.y + 7., 2., 24., MINT);
         }
         text(c, shown, d.input.x + 10., d.input.y + 25., 17, WHITE);
+        let legacy = cut
+            .legacy
+            .map(|on| (d.legacy, tr("Save as 0.6", "В формате 0.6"), on));
         for (r, name, on) in [
             (d.filter, tr("Remove chat", "Убрать чат"), cut.remove_chat),
             (
@@ -413,7 +434,10 @@ impl Panel {
                 ),
                 cut.video,
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(legacy)
+        {
             ui::checkbox(c, vec2(r.x + 11., r.y + 16.), 9., on);
             text(
                 c,

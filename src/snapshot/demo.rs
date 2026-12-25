@@ -1,7 +1,107 @@
 use super::*;
 use crate::codec::Message;
 
+// Optional, demo-only Rivive object. The ordinary 0.6 game, player and
+// spectator objects stay usable by readers that don't know this UUID.
+const MATCH7: Uuid = uuid!("5ea2404c-6a06-42e3-afa9-12760752fccd");
+
 impl Snapshot {
+    pub(crate) fn for_legacy_demo(&self) -> Result<std::borrow::Cow<'_, Self>> {
+        let Some(game) = self.match7 else {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        };
+        if self.kind(MATCH7).is_some() {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        }
+        let kind = (0x4000..=0x7fff)
+            .find(|&k| self.get(0, k).is_none() && self.objects(k).next().is_none())
+            .context("no free match object type")?;
+        let state = match game.phase {
+            Phase7::Playing => 0,
+            Phase7::Warmup => 1,
+            Phase7::Starting => 32,
+            Phase7::Paused => 16,
+            Phase7::RoundOver => 4,
+            Phase7::GameOver => 8,
+        };
+        // Absolute end ticks let unchanged delta frames count down correctly.
+        let mut data = vec![
+            1,
+            i32::from(game.survival),
+            state,
+            game.remaining_ticks
+                .map_or(0, |ticks| self.tick.saturating_add(ticks)),
+            self.spectator_flag()
+                .map_or(0, |flag| flag.team() as i32 + 1),
+            game.flag_drop_ticks[0].unwrap_or(0),
+            game.flag_drop_ticks[1].unwrap_or(0),
+        ];
+        for bits in [game.ready_ids, game.dead_ids, game.watching_ids] {
+            data.extend((0..4).map(|i| (bits >> (32 * i)) as i32));
+        }
+        let mut result = self.clone();
+        let uuid = MATCH7
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(i32::from_be_bytes)
+            .collect();
+        result.items.insert(kind, uuid);
+        result.items.insert(kind << 16, data);
+        result
+            .check_bounds()
+            .context("no room for 0.7 match metadata in 0.6 demo")?;
+        Ok(std::borrow::Cow::Owned(result))
+    }
+
+    pub(crate) fn restore_demo_match(&mut self) {
+        let Some(data) = self.extended_get(MATCH7, 0) else {
+            return;
+        };
+        let &[
+            1,
+            survival @ 0..=1,
+            phase @ (0 | 1 | 4 | 8 | 16 | 32),
+            end,
+            target @ 0..=2,
+            red,
+            blue,
+            ref bits @ ..,
+        ] = data
+        else {
+            return;
+        };
+        if bits.len() != 12 || end < 0 {
+            return;
+        }
+        let mut game = Match7::decode(survival * 4, phase, end, self.tick);
+        for (id, player) in self.objects(PLAYER_INFO).filter(|(id, _)| *id < 128) {
+            let bit = 1u32 << (id % 32);
+            let mut flags = 0;
+            for (words, flag) in bits.as_chunks::<4>().0.iter().zip([8, 16, 32]) {
+                if words[id as usize / 32] as u32 & bit != 0 {
+                    flags |= flag;
+                }
+            }
+            game.add_player(id, player[2], flags);
+        }
+        if let Some(carriers) = self.flag_carriers() {
+            for (i, tick) in [red, blue].into_iter().enumerate() {
+                if carriers[i] == -1 && (1..=self.tick).contains(&tick) {
+                    game.flag_drop_ticks[i] = Some(tick);
+                }
+            }
+        }
+        self.spectator_flag7 = match target {
+            1 => Some(Flag::Red),
+            2 => Some(Flag::Blue),
+            _ => None,
+        };
+        self.match7 = Some(game);
+    }
+
     /// Packed full snapshot. Sizes and item offsets in the header are bytes.
     pub(crate) fn pack_full(&self) -> Vec<u8> {
         let mut offsets = Vec::with_capacity(self.items.len());
@@ -114,6 +214,46 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_match_round_trip_recounts_players_and_uses_absolute_ticks() -> Result<()> {
+        let mut s = Snapshot {
+            tick: 100,
+            ..Default::default()
+        };
+        s.items.insert(6 << 16, vec![3, 4, 0, 0, 0, 0, 0, 0]);
+        s.items.insert(7 << 16, vec![2, 3, -1, -2]);
+        s.items.insert(0x40000000, vec![42]);
+        let mut game = Match7::decode(7, 32, 200, s.tick);
+        for (id, team, flags) in [(0, 0, 8), (31, 1, 16), (32, -1, 32), (127, 0, 8 | 32)] {
+            game.add_player(id, team, flags);
+            s.items.insert(
+                (PLAYER_INFO << 16) | id,
+                vec![i32::from(id == 32), id, team, 0, 15],
+            );
+        }
+        game.flag_drop_ticks = [Some(71), None];
+        s.match7 = Some(game);
+        s.spectator_flag7 = Some(Flag::Blue);
+        let stored = s.for_legacy_demo()?;
+        assert!(s.extended_get(MATCH7, 0).is_none());
+        assert_eq!(stored.get(0x4000, 0), Some(&[42][..]));
+        let mut read = Snapshot::unpack_full(s.tick, &stored.pack_full(), &SIZES)?;
+        read.restore_demo_match();
+        assert_eq!(read.match7(), Some(game));
+        assert_eq!(read.spectator_flag(), Some(Flag::Blue));
+        let mut next = read.delta(150, &[], None)?;
+        next.restore_demo_match();
+        assert_eq!(next.match7().unwrap().remaining_ticks, Some(50));
+        let kind = read.kind(MATCH7).unwrap();
+        let data = read.items.get_mut(&(kind << 16)).unwrap();
+        data.truncate(8);
+        let mut truncated = Snapshot::unpack_full(150, &read.pack_full(), &SIZES)?;
+        truncated.restore_demo_match();
+        assert!(truncated.match7().is_none());
+        assert!(truncated.spectator_flag().is_none());
+        Ok(())
+    }
+
     #[test]
     fn full_and_delta_round_trip() -> Result<()> {
         let mut a = Snapshot::default();

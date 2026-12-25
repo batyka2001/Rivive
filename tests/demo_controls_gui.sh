@@ -16,7 +16,9 @@ export HOME="$work" XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/cfg" XDG_DATA
 export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 
-timeout -k 3s 85s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash -seu -- "$binary" <<'GUI'
+cat >window.sh <<'GUI'
+set -eu
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
 "$1" --play "$fixture" --name Runner --maps "$maps" >game.log 2>&1 &
 game=$!
 trap 'kill "$game" 2>/dev/null || true' EXIT
@@ -42,6 +44,9 @@ press 9
 press F1
 console cl_demo_keyboard_shortcuts
 console demo_status
+console 'demo_clip6 1 4 legacy-f1 nochat'
+"$1" --demo-info data/rivive/demos/legacy-f1.demo |grep -E 'Tutorial .*0[.]6 '
+console demo_status
 console dump_local_console
 grep -hqE 'cl_demo_keyboard_shortcuts +0$' data/rivive/dumps/local_*.txt
 grep -hE '^demo 3[.]48/6[.]96 .*paused$' data/rivive/dumps/local_*.txt
@@ -49,6 +54,8 @@ press F1
 click 800 697
 xdotool mousemove --window "$win" 220 100
 sleep .3
+# Headless Gamescope presents Vulkan frames outside the X11 pixmap.
+if test "${RIVIVE_GAMESCOPE:-0}" != 1; then
 import -window "$win" shown.png
 if test -n "${capture:-}"; then cp shown.png "${capture%.png}-selection.png"; fi
 press Escape
@@ -67,6 +74,13 @@ def diff(a,b):
 print("Hide and restore",diff("shown","hidden"),diff("shown","restored"))
 assert diff("shown","hidden")>25 and diff("shown","restored")<6
 PY
+fi
+click 910 697
+xdotool type --delay 65 -- 'legacy-ui'
+click 670 398
+press Return
+sleep .5
+"$1" --demo-info data/rivive/demos/legacy-ui.demo |grep -E 'Tutorial .*0[.]6 '
 click 910 697
 press Escape
 test ! -e data/rivive/demos/ddnet7_81a2cb137-cut.demo
@@ -115,4 +129,11 @@ press Escape
 press F1
 console exit
 wait "$game"
+touch passed
 GUI
+if test "${RIVIVE_GAMESCOPE:-0}" = 1; then
+    timeout -k 3s 90s gamescope --backend headless -W 1440 -H 900 -w 1440 -h 900 -r 120 -- bash window.sh "$binary"
+else
+    timeout -k 3s 90s xvfb-run -a -s '-screen 0 1440x900x24 -noreset -nolisten tcp' bash window.sh "$binary"
+fi
+test -f passed

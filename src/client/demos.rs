@@ -29,6 +29,7 @@ impl Playback {
 }
 #[derive(Clone, Copy)]
 pub struct PlaybackInfo {
+    pub seven: bool,
     pub seconds: f64,
     pub duration: f64,
     pub paused: bool,
@@ -230,6 +231,7 @@ impl Client {
         let p = self.playback.as_ref()?;
         let start = p.demo.first_tick();
         Some(PlaybackInfo {
+            seven: p.demo.net_version.starts_with("0.7"),
             seconds: (p.clock - f64::from(start)) / 50.,
             duration: f64::from(p.demo.last_tick() - start) / 50.,
             speed: p.speed,
@@ -303,9 +305,27 @@ impl Client {
         self.clip_demo(path, start.unwrap_or(0.), end.unwrap_or(duration), chat)
     }
     pub fn clip_demo(&mut self, path: &Path, start: f64, end: f64, chat: bool) -> Result<()> {
+        self.write_clip(path, Some((start, end)), chat, false)
+    }
+    /// Export a 0.7 recording or a selected time interval as a 0.6 demo.
+    pub fn export_demo6(
+        &mut self,
+        path: &Path,
+        range: Option<(f64, f64)>,
+        chat: bool,
+    ) -> Result<()> {
+        self.write_clip(path, range, chat, true)
+    }
+    fn write_clip(
+        &mut self,
+        path: &Path,
+        range: Option<(f64, f64)>,
+        chat: bool,
+        legacy: bool,
+    ) -> Result<()> {
         let p = self.playback.as_mut().context("no demo")?;
         let map = self.raw_map.as_deref().context("map data unavailable")?;
-        let result = p.demo.clip(path, map, start, end, chat);
+        let result = p.demo.clip(path, map, range, chat, legacy);
         p.at = Instant::now();
         result
     }
@@ -479,7 +499,7 @@ impl Client {
         } else if let Some(rec) = &mut self.recorder
             && !rec.seven
         {
-            let result = crate::seven::legacy_demo_message(data).and_then(|msg| rec.message(&msg));
+            let result = rec.translated_message(data);
             self.record_result(result);
         }
     }

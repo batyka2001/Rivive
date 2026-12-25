@@ -66,13 +66,13 @@
 
 | DDNet | Rust | Проверка сценария |
 | --- | --- | --- |
-| [`CMapSounds::Play`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L21) | [`game_event`](../src/client/events.rs#L198) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
+| [`CMapSounds::Play`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L21) | [`game_event`](../src/client/events.rs#L198) | [`server_triggered_map_sounds`](../src/client/events.rs#L414) |
 | [`CMapSounds::PlayAt`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L31) | [`trigger`](../src/desktop/scene/sounds.rs#L229) | [`triggered_map_tracks_are_panned_and_do_not_loop`](../src/desktop/scene/sounds.rs#L391) |
-| [`CMapSounds::StopAll`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L41) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
+| [`CMapSounds::StopAll`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L41) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L414) |
 | [`CMapSounds::OnMapLoad`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L50) | [`read`](../src/desktop/scene/sounds.rs#L80) | [`original_sunny_side_up`](../src/desktop/scene/sounds.rs#L483) |
 | [`CMapSounds::OnRender`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L150) | [`ambient`](../src/desktop/scene/sounds.rs#L293) | [`loop_seek_and_stop`](../src/desktop/scene/sounds.rs#L429) |
-| [`CMapSounds::Clear`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L241) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
-| [`CMapSounds::OnStateChange`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L253) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L403) |
+| [`CMapSounds::Clear`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L241) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L414) |
+| [`CMapSounds::OnStateChange`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L253) | [`stop_map_sounds`](../src/client.rs#L1368) | [`server_triggered_map_sounds`](../src/client/events.rs#L414) |
 | [`CMapSounds::SoundEnabled`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/mapsounds.cpp#L259) | [`play`](../src/desktop/mod.rs#L661) | — |
 
 ## flow.cpp

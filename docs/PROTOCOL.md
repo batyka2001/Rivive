@@ -42,7 +42,7 @@
 | [`Cl_ShowOthers`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L564) | `showothers@netmsg.ddnet.tw` | [`view.rs#L8`](../src/client/view.rs#L8) |
 | [`Cl_CameraInfo`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L568) | `camera-info@netmsg.ddnet.org` | [`view.rs#L7`](../src/client/view.rs#L7) |
 | [`Cl_PracticeTeleport`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L574) | `practice-teleport@netmsg.ddnet.org` | [`view.rs#L5`](../src/client/view.rs#L5) |
-| [`Sv_TeamsState`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L579) | `teamsstate@netmsg.ddnet.tw` | [`demo.rs#L21`](../src/demo.rs#L21) |
+| [`Sv_TeamsState`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L579) | `teamsstate@netmsg.ddnet.tw` | [`demo.rs#L22`](../src/demo.rs#L22) |
 | [`Sv_DDRaceTime`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L581) | `ddrace-time@netmsg.ddnet.tw` | [`events.rs#L7`](../src/client/events.rs#L7) |
 | [`Sv_Record`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L587) | `record@netmsg.ddnet.tw` | [`events.rs#L8`](../src/client/events.rs#L8) |
 | [`Sv_KillMsgTeam`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L592) | `killmsgteam@netmsg.ddnet.tw` | [`events.rs#L10`](../src/client/events.rs#L10) |

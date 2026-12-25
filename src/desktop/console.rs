@@ -152,6 +152,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "demos",
     "play",
     "demo_clip",
+    "demo_clip6",
     "demo_seek",
     "demo_status",
     "start_video",
@@ -1491,6 +1492,7 @@ impl App {
             | "demo_slice_end"
             | "demo_pause"
             | "demo_clip"
+            | "demo_clip6"
             | "save_replay"
             | "cl_replays"
             | "cl_replay_length"
