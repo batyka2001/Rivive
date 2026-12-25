@@ -2,72 +2,52 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   DDNET_REF: 81a2cb137033e75048ef3427432bc381720f6766
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust-and-inventories:
-    name: Rust checks & DDNet inventories
+  fmt:
+    name: Format
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+
+  inventory:
+    name: DDNet Inventory & References
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Rivive
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: rivive
 
-      - name: Checkout pinned DDNet 20.4 (81a2cb137)
-        uses: actions/checkout@v4
+      - name: Checkout DDNet 20.4 reference
+        uses: actions/checkout@v7
         with:
           repository: ddnet/ddnet
           ref: ${{ env.DDNET_REF }}
           path: ddnet
+          persist-credentials: false
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libasound2-dev \
-            libudev-dev \
-            libdbus-1-dev \
-            g++ \
-            python3
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rivive -> target
-
-      - name: cargo fmt --check
-        working-directory: rivive
-        run: cargo fmt --check
-
-      - name: cargo clippy
-        working-directory: rivive
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: cargo test (default features)
-        working-directory: rivive
-        run: cargo test --locked
-
-      - name: cargo test (--no-default-features)
-        working-directory: rivive
-        run: cargo test --locked --no-default-features
-
-      - name: DDNet inventory & reference checks
+      - name: Check inventories and reference fixtures
         working-directory: rivive
         run: |
           python3 tests/client_inventory.py --check
@@ -77,13 +57,124 @@ jobs:
           python3 tests/browser_reference.py --check
           python3 tests/skins_reference.py --check
 
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Clippy (desktop)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Clippy (headless)
+        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+
+  test:
+    name: Test & Console Inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    steps:
+      - name: Checkout Rivive
+        uses: actions/checkout@v7
+        with:
+          path: rivive
+
+      - name: Checkout DDNet 20.4 reference
+        uses: actions/checkout@v7
+        with:
+          repository: ddnet/ddnet
+          ref: ${{ env.DDNET_REF }}
+          path: ddnet
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            mold \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rivive -> target
+          cache-on-failure: true
+
+      - name: Test (desktop)
+        working-directory: rivive
+        run: cargo test --locked
+
+      - name: Test (headless)
+        working-directory: rivive
+        run: cargo test --locked --no-default-features
+
       - name: Original console inventory
         working-directory: rivive
-        run: cargo test --locked --release --bin rivive original_console_inventory -- --ignored
+        run: cargo test --locked --bin rivive original_console_inventory -- --ignored
+
+  build:
+    name: Release Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            mold \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build release (desktop)
+        run: |
+          cargo build --release --locked
+          ./target/release/rivive --version
+
+      - name: Build release (headless)
+        run: |
+          cargo build --release --locked --no-default-features
+          ./target/release/rivive --version
 
   build-ddnet:
     name: Build pinned DDNet 20.4 binaries
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Restore cached DDNet binaries
         id: ddnet-cache
@@ -94,13 +185,14 @@ jobs:
             /tmp/rv-demo-tools/demo_extract_chat
           key: ddnet-bins-${{ runner.os }}-${{ env.DDNET_REF }}-v1
 
-      - name: Checkout pinned DDNet 20.4 (81a2cb137)
+      - name: Checkout DDNet 20.4 reference
         if: steps.ddnet-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ddnet/ddnet
           ref: ${{ env.DDNET_REF }}
           path: ddnet
+          persist-credentials: false
 
       - name: Install DDNet build dependencies
         if: steps.ddnet-cache.outputs.cache-hit != 'true'
@@ -132,24 +224,29 @@ jobs:
     name: DDNet-Server integration tests
     needs: build-ddnet
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - name: Checkout Rivive
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: rivive
 
-      - name: Checkout pinned DDNet 20.4 (81a2cb137)
-        uses: actions/checkout@v4
+      - name: Checkout DDNet 20.4 reference
+        uses: actions/checkout@v7
         with:
           repository: ddnet/ddnet
           ref: ${{ env.DDNET_REF }}
           path: ddnet
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
+            mold \
             libasound2-dev \
             libudev-dev \
             libdbus-1-dev \
@@ -157,13 +254,12 @@ jobs:
             libsqlite3-0 \
             libcurl4t64
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rivive -> target
+          cache-on-failure: true
 
       - name: Restore cached DDNet binaries
         uses: actions/cache/restore@v4
@@ -196,31 +292,29 @@ jobs:
   vulkan-benchmark:
     name: Software Vulkan benchmark_demo_frames
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
-      - name: Checkout Rivive
-        uses: actions/checkout@v4
-        with:
-          path: rivive
+      - uses: actions/checkout@v7
 
       - name: Install Vulkan software driver & system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
+            mold \
             libasound2-dev \
             libudev-dev \
             libdbus-1-dev \
             mesa-vulkan-drivers \
             libvulkan1
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rivive -> target
+          cache-on-failure: true
 
       - name: Run benchmark_demo_frames (lavapipe)
-        working-directory: rivive
         run: cargo test --locked --release --bin rivive benchmark_demo_frames -- --ignored --nocapture
