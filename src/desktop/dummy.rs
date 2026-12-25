@@ -106,7 +106,7 @@ pub(super) struct Dummy {
     pub active: bool,
     // App.controls always belongs to the player under direct control.
     pub(super) other: Controls,
-    aim: Vec2,
+    pub(super) aim: Vec2,
     mode: Mode,
     settings: Settings,
     last_hit: Option<i32>,
