@@ -11,6 +11,7 @@ mod demos;
 pub use demos::PlaybackInfo;
 mod effects;
 mod events;
+mod extensions;
 pub use effects::Effect;
 mod ghosts;
 mod interpolation;
@@ -1543,6 +1544,11 @@ impl Client {
         }
         match id {
             0 => match Uuid::from_slice(r.take(16)?)? {
+                extensions::WHAT_IS if self.playback.is_none() => {
+                    if let Some(reply) = extensions::answer(r.0) {
+                        self.net.send(reply, true)?;
+                    }
+                }
                 RCON_TYPE if vital => {
                     self.rcon.username_required = r.int()? & 1 != 0;
                 }

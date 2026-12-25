@@ -617,6 +617,9 @@ fn seven_vote_batches_finish_and_reset_on_reload() -> Result<()> {
             sleep(Duration::from_millis(2));
         }
         assert!(started);
+        assert!(!c.chat.receiving_commands());
+        assert!(c.chat.commands.contains_key("team"));
+        assert!(!c.chat.commands.contains_key("oldmap"));
         assert_eq!(
             c.vote_options
                 .iter()
@@ -625,6 +628,7 @@ fn seven_vote_batches_finish_and_reset_on_reload() -> Result<()> {
             61
         );
         if generation == 1 {
+            c.chat.commands.insert("oldmap".into(), Default::default());
             fs::write(server.1.join("test.fifo"), "reload\n")?;
         }
     }

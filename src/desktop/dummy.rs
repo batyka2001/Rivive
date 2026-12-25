@@ -233,7 +233,7 @@ impl Dummy {
         self.active = !self.active;
     }
 
-    fn prepare(&mut self, main: &Client, current: &Controls, keys: &Keys) {
+    fn prepare(&mut self, main: &Client, current: &Controls, keys: &Keys, frame: bool) {
         self.other.input.show_hook = false;
         let (active, other) = if self.active {
             (&self.client, main)
@@ -278,7 +278,11 @@ impl Dummy {
             Mode::Copy => {
                 // Both sockets keep independent counters. Manual secondary
                 // actions replace their copied counterparts before edge detection.
-                self.other.copy_movement(keys, self.settings);
+                if frame {
+                    self.other.copy_movement(keys, self.settings);
+                } else if self.settings.control != 0 {
+                    self.settings.apply(&mut self.other.input);
+                }
             }
             Mode::Hammer => {
                 // Aim at positions in one simulation, not two independently
@@ -444,13 +448,19 @@ impl App {
     }
 
     pub fn update_players(&mut self, view: View) -> Result<()> {
+        self.update_network(Some(view))
+    }
+
+    // Only rendered frames consume key edges, text, wheel events and swaps.
+    // Between frames both sockets still follow the primary prediction clock.
+    pub(super) fn update_network(&mut self, view: Option<View>) -> Result<()> {
         self.update_sockets(view)?;
         self.process_transitions();
         self.retry_dummy();
         Ok(())
     }
 
-    fn update_sockets(&mut self, view: View) -> Result<()> {
+    fn update_sockets(&mut self, view: Option<View>) -> Result<()> {
         self.sync_rcon();
         // Apply visibility before event decoding so suppressed lines also
         // suppress their sound. Contacts share storage until edited.
@@ -476,7 +486,7 @@ impl App {
             && !self.keys.released
             && self.client.as_ref().unwrap().state() == State::Online
             && self.active_client().state() == State::Online;
-        if enabled && self.controls.chat.is_none() {
+        if view.is_some() && enabled && self.controls.chat.is_none() {
             self.dummy_keys();
             if self.controls.picker.is_none() && !self.controls.icons {
                 for (action, partner) in
@@ -522,14 +532,17 @@ impl App {
                 self.controls.latched.apply(&mut self.controls.input);
                 self.controls.input.scoreboard = false;
             }
-        } else if !controlling_dummy {
+        } else if !controlling_dummy && let Some(view) = view {
             self.controls.update(main, view, &self.keys)?;
         }
         let Some(d) = &mut self.dummy else {
             return self.controls.send(main);
         };
         let was_online = d.client.state() == State::Online;
-        let mut result = if enabled && controlling_dummy {
+        let mut result = if enabled
+            && controlling_dummy
+            && let Some(view) = view
+        {
             self.controls.update(&mut d.client, view, &self.keys)
         } else {
             Ok(())
@@ -538,7 +551,7 @@ impl App {
             self.dummy_settings.release();
         }
         d.settings = self.dummy_settings;
-        d.prepare(main, &self.controls, &self.keys);
+        d.prepare(main, &self.controls, &self.keys, view.is_some());
         let (primary, secondary) = if controlling_dummy {
             (&mut d.other, &mut self.controls)
         } else {
@@ -661,6 +674,24 @@ mod tests {
         assert!(frame(&mut controls, &mut keys));
         controls.hook_button.commit(true);
         assert!(!frame(&mut controls, &mut keys));
+    }
+    #[test]
+    fn between_frames_buttons_distinguish_taps_holds_and_represses() {
+        let mut c = Controls::default();
+        c.input.hook = c.hook_button.sample(true, true, false);
+        c.input.jump = c.jump_button.sample(false, true, true);
+        assert!(c.input.hook && c.input.jump);
+        for _ in 0..3 {
+            c.commit_buttons();
+            assert!(c.input.hook && !c.input.jump);
+        }
+        c.input.hook = c.hook_button.sample(true, true, true);
+        assert!(!c.input.hook);
+        c.commit_buttons();
+        assert!(c.input.hook);
+        c.release();
+        c.commit_buttons();
+        assert!(!c.input.hook);
     }
     #[test]
     fn held_controls_survive_round_trip_on_both_sockets() -> Result<()> {
@@ -829,8 +860,18 @@ mod tests {
     #[test]
     #[ignore = "requires DDNET_SERVER and loopback UDP"]
     fn attached_hook_and_hammer_through_real_swaps() -> Result<()> {
+        real_swaps(false)
+    }
+
+    #[test]
+    #[ignore = "requires DDNET_SERVER with maps7 and loopback UDP"]
+    fn seven_swaps_with_network_ticks_between_frames() -> Result<()> {
+        real_swaps(true)
+    }
+
+    fn real_swaps(seven: bool) -> Result<()> {
         use winit::event::MouseButton::{Left, Right};
-        let (_server, addr) = crate::test_server::start()?;
+        let (_server, addr) = crate::test_server::start_with(&["sv_sixup 1"])?;
         let mut app = App::new(
             vec2(1024., 720.),
             Config {
@@ -841,13 +882,21 @@ mod tests {
             true,
         );
         app.keys.focused = true;
-        app.command(&format!("connect {addr}"))?;
+        let prefix = if seven { "tw-0.7+udp://" } else { "" };
+        app.command(&format!("connect {prefix}{addr}"))?;
         let view = View::new(Vec2::ZERO, 1., app.keys.size);
         let step = |app: &mut App| -> Result<()> {
             app.settings_input(true);
             app.update_players(view)?;
             app.keys.finish();
-            sleep(Duration::from_millis(2));
+            if seven {
+                for _ in 0..8 {
+                    sleep(Duration::from_millis(4));
+                    app.update_network(None)?;
+                }
+            } else {
+                sleep(Duration::from_millis(2));
+            }
             Ok(())
         };
         let start = Instant::now();
@@ -1012,7 +1061,7 @@ mod tests {
         let mut seen = [false; 3];
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(8) {
-            d.prepare(&main, &controls, &keys);
+            d.prepare(&main, &controls, &keys, true);
             controls.send(&mut main)?;
             d.other.send(&mut d.client)?;
             d.client.sync_dummy_map(&main)?;
@@ -1095,7 +1144,7 @@ mod tests {
         let mut hits = Vec::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(6) {
-            d.prepare(&main, &controls, &keys);
+            d.prepare(&main, &controls, &keys, true);
             controls.send(&mut main)?;
             d.other.send(&mut d.client)?;
             sleep(Duration::from_millis(2));

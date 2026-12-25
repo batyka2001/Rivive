@@ -6,19 +6,19 @@
 
 ## Системные сообщения
 
-Найдено совпадений по идентификатору — 14 из 20.
+Найдено совпадений по идентификатору — 17 из 20.
 
 | Объявление DDNet | Имя расширения | Совпадение в Rust |
 | --- | --- | --- |
-| [`NETMSG_WHATIS`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L27) | `what-is@ddnet.tw` | — |
-| [`NETMSG_ITIS`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L28) | `it-is@ddnet.tw` | — |
-| [`NETMSG_IDONTKNOW`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L29) | `i-dont-know@ddnet.tw` | — |
-| [`NETMSG_RCONTYPE`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L31) | `rcon-type@ddnet.tw` | [`client.rs#L58`](../src/client.rs#L58) |
-| [`NETMSG_MAP_DETAILS`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L32) | `map-details@ddnet.tw` | [`client.rs#L61`](../src/client.rs#L61) |
-| [`NETMSG_CAPABILITIES`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L33) | `capabilities@ddnet.tw` | [`client.rs#L59`](../src/client.rs#L59) |
-| [`NETMSG_CLIENTVER`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L34) | `clientver@ddnet.tw` | [`client.rs#L60`](../src/client.rs#L60) |
-| [`NETMSG_PINGEX`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L35) | `ping@ddnet.tw` | [`client.rs#L62`](../src/client.rs#L62) |
-| [`NETMSG_PONGEX`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L36) | `pong@ddnet.tw` | [`client.rs#L63`](../src/client.rs#L63) |
+| [`NETMSG_WHATIS`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L27) | `what-is@ddnet.tw` | [`extensions.rs#L5`](../src/client/extensions.rs#L5) |
+| [`NETMSG_ITIS`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L28) | `it-is@ddnet.tw` | [`extensions.rs#L6`](../src/client/extensions.rs#L6) |
+| [`NETMSG_IDONTKNOW`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L29) | `i-dont-know@ddnet.tw` | [`extensions.rs#L7`](../src/client/extensions.rs#L7) |
+| [`NETMSG_RCONTYPE`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L31) | `rcon-type@ddnet.tw` | [`client.rs#L59`](../src/client.rs#L59) |
+| [`NETMSG_MAP_DETAILS`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L32) | `map-details@ddnet.tw` | [`client.rs#L62`](../src/client.rs#L62) |
+| [`NETMSG_CAPABILITIES`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L33) | `capabilities@ddnet.tw` | [`client.rs#L60`](../src/client.rs#L60) |
+| [`NETMSG_CLIENTVER`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L34) | `clientver@ddnet.tw` | [`client.rs#L61`](../src/client.rs#L61) |
+| [`NETMSG_PINGEX`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L35) | `ping@ddnet.tw` | [`client.rs#L63`](../src/client.rs#L63) |
+| [`NETMSG_PONGEX`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L36) | `pong@ddnet.tw` | [`client.rs#L64`](../src/client.rs#L64) |
 | [`NETMSG_CHECKSUM_REQUEST`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L37) | `checksum-request@ddnet.tw` | — |
 | [`NETMSG_CHECKSUM_RESPONSE`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L38) | `checksum-response@ddnet.tw` | — |
 | [`NETMSG_CHECKSUM_ERROR`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L39) | `checksum-error@ddnet.tw` | — |
@@ -33,7 +33,7 @@
 
 ## Игровые сообщения
 
-Найдено совпадений по идентификатору — 23 из 25.
+Найдено совпадений по идентификатору — 24 из 25.
 
 | Объявление DDNet | Имя расширения | Совпадение в Rust |
 | --- | --- | --- |
@@ -53,7 +53,7 @@
 | [`Sv_VoteOptionGroupStart`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L619) | `sv-vote-option-group-start@netmsg.ddnet.org` | [`events.rs#L12`](../src/client/events.rs#L12) |
 | [`Sv_VoteOptionGroupEnd`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L620) | `sv-vote-option-group-end@netmsg.ddnet.org` | [`events.rs#L13`](../src/client/events.rs#L13) |
 | [`Sv_CommandInfoGroupStart`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L622) | `sv-commandinfo-group-start@netmsg.ddnet.org` | [`chat.rs#L6`](../src/client/chat.rs#L6) |
-| [`Sv_CommandInfoGroupEnd`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L623) | `sv-commandinfo-group-end@netmsg.ddnet.org` | — |
+| [`Sv_CommandInfoGroupEnd`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L623) | `sv-commandinfo-group-end@netmsg.ddnet.org` | [`chat.rs#L8`](../src/client/chat.rs#L8) |
 | [`Sv_ChangeInfoCooldown`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L625) | `change-info-cooldown@netmsg.ddnet.org` | [`events.rs#L5`](../src/client/events.rs#L5) |
 | [`Sv_MapSoundGlobal`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L629) | `map-sound-global@netmsg.ddnet.org` | [`events.rs#L4`](../src/client/events.rs#L4) |
 | [`Sv_PreInput`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/datasrc/network.py#L633) | `preinput@netmsg.ddnet.org` | [`preinput.rs#L9`](../src/physics/preinput.rs#L9) |

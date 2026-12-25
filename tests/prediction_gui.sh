@@ -2,6 +2,8 @@
 # Inject a fixed 88 ms each way between one local client and a private DDNet
 # server. Keep optional screenshots outside the disposable profile.
 # Set RIVIVE_TEST_FPS to compare input deadlines under different FPS caps.
+# RIVIVE_TEST_SIXUP=1 exercises the same relay with native 0.7 packets.
+# RIVIVE_TEST_MAX_LATE optionally bounds late inputs per 100 on a stable GPU.
 set -euo pipefail
 if [[ -n ${RIVIVE_TEST_FPS:-} ]]; then
     [[ $RIVIVE_TEST_FPS =~ ^(0|[1-9][0-9]{0,3}|10000)$ ]] || exit 2
@@ -23,7 +25,7 @@ export XDG_CACHE_HOME="$work/cache" LC_ALL=C ALSA_CONFIG_PATH="$work/alsa.conf"
 printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
 port=$(python3 -c 'import socket;s=socket.socket(type=socket.SOCK_DGRAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 printf 'add_path $CURRENTDIR\nadd_path $DATADIR\n' >storage.cfg
-printf 'sv_register 0\nbindaddr 127.0.0.1\nsv_map Tutorial\nsv_input_fifo test.fifo\nsv_port %s\n' "$port" >autoexec_server.cfg
+printf 'sv_register 0\nbindaddr 127.0.0.1\nsv_sixup 1\nsv_map Tutorial\nsv_input_fifo test.fifo\nsv_port %s\n' "$port" >autoexec_server.cfg
 "$DDNET_SERVER" >server.log 2>&1 &
 server=$!
 python3 - "$port" <<'PY' &
@@ -60,7 +62,9 @@ take_frame() {
         import -window "$win" "$artifacts/$1.png"
     fi
 }
-"$1" "127.0.0.1:$(cat external)" --name Runner --no-http --no-cache --maps "$(dirname "$DDNET_SERVER")/data/maps" >game.log 2>&1 &
+endpoint="127.0.0.1:$(cat external)"
+if test "${RIVIVE_TEST_SIXUP:-0}" = 1; then endpoint="tw-0.7+udp://$endpoint"; fi
+"$1" "$endpoint" --name Runner --no-http --no-cache --maps "$(dirname "$DDNET_SERVER")/data/maps" >game.log 2>&1 &
 game=$!
 trap 'kill "$game" 2>/dev/null || true' EXIT
 for attempt in {1..155};do
@@ -93,7 +97,7 @@ take_frame shadow-board
 xdotool keyup Tab
 xdotool key F1
 sleep .4
-xdotool type 'net_stats'
+xdotool type 'status; net_stats'
 xdotool key Return
 sleep .3
 xdotool type 'dump_local_console'
@@ -113,6 +117,11 @@ stats=next(Path("data/rivive/dumps").glob("local_*.txt")).read_text()
 rtt=float(re.search(r"Server RTT +([0-9.]+) ms",stats)[1])
 snapshots=int(re.search(r"Snapshots (\d+)",stats)[1])
 assert rtt>=170 and snapshots>25,(rtt,snapshots)
+if os.environ.get('RIVIVE_TEST_SIXUP') == '1':
+    assert re.search(r"Online +tw-0[.]7",stats),stats[-700:]
+if 'RIVIVE_TEST_MAX_LATE' in os.environ:
+    late,samples=map(int,re.search(r"Input timing +late (\d+)/(\d+)",stats).groups())
+    assert samples==100 and late<=int(os.environ['RIVIVE_TEST_MAX_LATE']),(late,samples)
 assert 'pending 0    invalid 0' in stats,stats[-500:]
 profile=json.loads(Path('cfg/rivive/settings.json').read_text())
 if os.environ.get('RIVIVE_TEST_FPS'):

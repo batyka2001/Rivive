@@ -331,7 +331,10 @@ pub(super) fn draw(renderer: &Renderer, app: &App, c: &Client) {
             .strip_prefix('/')
             .map(|s| s.split_once(' ').map_or(s, |(name, _)| name))
         {
-            let help = if let Some((args, help)) = c.chat.commands.get(cmd) {
+            let help = if c.chat.receiving_commands() {
+                super::language(app.ru)("Loading chat commands…", "Загрузка команд чата…")
+                    .to_owned()
+            } else if let Some((args, help)) = c.chat.commands.get(cmd) {
                 format!("/{cmd} {args}    {help}")
             } else {
                 c.chat

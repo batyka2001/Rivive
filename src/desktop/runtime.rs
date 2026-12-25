@@ -8,6 +8,10 @@ use winit::{
     window::{Window, WindowId},
 };
 
+// Shorter than the default 10 ms prediction margin. The prediction clock
+// still sends at most one input per tick, independent of this poll interval.
+const NETWORK_INTERVAL: Duration = Duration::from_millis(4);
+
 struct Session {
     window: Arc<Window>,
     renderer: Renderer,
@@ -17,6 +21,7 @@ struct Session {
     prefs: Option<prefs::Preferences>,
     last_frame: Instant,
     next_frame: Instant,
+    next_network: Instant,
     fps_start: Instant,
     frames: u32,
     hidden: bool,
@@ -113,6 +118,7 @@ impl Session {
             prefs: Some(prefs),
             last_frame: now,
             next_frame: now,
+            next_network: now,
             fps_start: now,
             frames: 0,
             hidden: false,
@@ -122,6 +128,12 @@ impl Session {
             zero_size: false,
             demo_cursor_hidden: false,
         })
+    }
+    fn live(&self) -> bool {
+        self.app
+            .client
+            .as_ref()
+            .is_some_and(|c| c.playback().is_none())
     }
     fn tick(&mut self) -> Result<bool> {
         let now = Instant::now();
@@ -479,8 +491,12 @@ impl ApplicationHandler for Runtime {
         let Some(s) = self.session.as_mut() else {
             return;
         };
-        // Keep polling UDP even when the compositor suppresses redraw events.
-        if Instant::now() >= s.next_frame && !el.exiting() {
+        if el.exiting() {
+            return;
+        }
+        let now = Instant::now();
+        if now >= s.next_frame {
+            s.next_network = now + NETWORK_INTERVAL;
             match s.tick() {
                 Ok(true) => {}
                 Ok(false) => el.exit(),
@@ -489,11 +505,21 @@ impl ApplicationHandler for Runtime {
                     el.exit();
                 }
             }
+        } else if now >= s.next_network && s.live() {
+            s.next_network = now + NETWORK_INTERVAL;
+            if let Err(e) = s.app.update_network(None) {
+                s.app.connection_failed(e);
+            }
         }
-        el.set_control_flow(if s.next_frame <= Instant::now() {
+        let wake = if s.live() {
+            s.next_frame.min(s.next_network)
+        } else {
+            s.next_frame
+        };
+        el.set_control_flow(if wake <= Instant::now() {
             ControlFlow::Poll
         } else {
-            ControlFlow::WaitUntil(s.next_frame)
+            ControlFlow::WaitUntil(wake)
         });
     }
 }

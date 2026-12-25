@@ -191,6 +191,7 @@ impl Client {
     }
     pub(super) fn reset_map_info(&mut self) {
         self.map_description.clear();
+        self.chat.clear_commands();
         self.vote_options.clear();
         self.receiving_vote_options = false;
     }
@@ -372,7 +373,7 @@ impl Client {
                     };
                 }
             }
-            _ => self.chat.command(kind, r)?,
+            _ => self.chat.command(kind, r),
         }
         Ok(())
     }

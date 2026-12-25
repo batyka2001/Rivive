@@ -5,6 +5,10 @@ pub(crate) const COMMAND: Uuid = uuid!("90778f65-1b8f-322a-9713-cf741aa44a05");
 pub(crate) const REMOVE: Uuid = uuid!("eb2e77ce-e9a2-35aa-94be-235f523ac1aa");
 const GROUP: Uuid = uuid!("9e220138-d393-3cb0-90f1-e587c00ab1d0");
 
+const GROUP_END: Uuid = uuid!("054125d8-0062-3891-840b-47462285a01f");
+
+type Commands = BTreeMap<String, (String, String)>;
+
 #[derive(Debug)]
 pub struct ChatLine {
     pub sender: i32,
@@ -27,7 +31,8 @@ impl std::ops::Deref for ChatLine {
 
 #[derive(Default)]
 pub struct Chat {
-    pub commands: BTreeMap<String, (String, String)>,
+    pub commands: Commands,
+    pending_commands: Option<Commands>,
     ignored: BTreeSet<String>,
     // Slot-based menu choices expire when the player leaves. Console
     // ignores are name based and stay in force until disconnect.
@@ -123,27 +128,47 @@ impl Chat {
         }
         Ok(())
     }
-    pub(super) fn command(&mut self, kind: Uuid, mut r: Reader<'_>) -> Result<()> {
+    pub fn receiving_commands(&self) -> bool {
+        self.pending_commands.is_some()
+    }
+    pub(super) fn clear_commands(&mut self) {
+        self.commands.clear();
+        self.pending_commands = None;
+    }
+    // DDNet brackets a refresh with two UUID messages, even when the entries
+    // are native 0.7 messages. Vanilla servers can send standalone changes.
+    pub(super) fn command(&mut self, kind: Uuid, mut r: Reader<'_>) {
         match kind {
-            GROUP => self.commands.clear(),
+            GROUP if r.0.is_empty() => self.pending_commands = Some(Commands::new()),
+            GROUP_END if r.0.is_empty() => {
+                if let Some(commands) = self.pending_commands.take() {
+                    self.commands = commands;
+                }
+            }
             REMOVE => {
-                self.commands.remove(r.string()?);
+                if let Ok(name) = r.string() {
+                    self.pending_commands
+                        .as_mut()
+                        .unwrap_or(&mut self.commands)
+                        .remove(name);
+                }
             }
             COMMAND => {
-                let (name, args, help) = (r.string()?, r.string()?, r.string()?);
-                if self.commands.len() < 1024
+                let (Ok(name), Ok(args), Ok(help)) = (r.string(), r.string(), r.string()) else {
+                    return;
+                };
+                let commands = self.pending_commands.as_mut().unwrap_or(&mut self.commands);
+                if (commands.len() < 1024 || commands.contains_key(name))
                     && (1..=64).contains(&name.len())
                     && name
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
                 {
-                    self.commands
-                        .insert(name.into(), (args.into(), help.into()));
+                    commands.insert(name.into(), (args.into(), help.into()));
                 }
             }
             _ => {}
         }
-        Ok(())
     }
 }
 
@@ -365,12 +390,31 @@ mod tests {
         let mut c = Chat::default();
         for name in ["team", "pause"] {
             let bytes = format!("{name}\0?i\0Help\0");
-            c.command(COMMAND, Reader(bytes.as_bytes())).unwrap();
+            c.command(COMMAND, Reader(bytes.as_bytes()));
         }
         assert_eq!(c.commands.len(), 2);
-        c.command(REMOVE, Reader(b"team\0")).unwrap();
+        c.command(REMOVE, Reader(b"team\0"));
         assert_eq!(c.commands["pause"].0, "?i");
-        c.command(GROUP, Reader(&[])).unwrap();
+        c.command(GROUP, Reader(&[]));
+        c.command(COMMAND, Reader(b"stale\0\0\0"));
+        c.command(GROUP, Reader(&[]));
+        c.command(COMMAND, Reader(b"team\0?i\0Join\0"));
+        c.command(COMMAND, Reader(b"help\0\0\0"));
+        c.command(REMOVE, Reader(b"help\0"));
+        c.command(COMMAND, Reader(b"team\0broken"));
+        c.command(GROUP_END, Reader(&[1]));
+        assert!(c.receiving_commands());
+        assert_eq!(c.commands["pause"].0, "?i");
+        assert!(!c.commands.contains_key("team"));
+        c.command(GROUP_END, Reader(&[]));
+        c.command(GROUP_END, Reader(&[]));
+        assert!(!c.receiving_commands());
+        assert_eq!(c.commands.len(), 1);
+        assert_eq!(c.commands["team"].1, "Join");
+        c.command(GROUP, Reader(&[]));
+        c.command(COMMAND, Reader(b"oldmap\0\0\0"));
+        c.clear_commands();
+        c.command(GROUP_END, Reader(&[]));
         assert!(c.commands.is_empty());
     }
 }

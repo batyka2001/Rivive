@@ -69,15 +69,20 @@ use winit::keyboard::KeyCode;
 // must also release immediately, even if pressed again before the next tick.
 #[derive(Default)]
 struct TickButton {
+    held: bool,
     sent: bool,
     press: bool,
     release: bool,
 }
 impl TickButton {
     fn sample(&mut self, held: bool, pressed: bool, released: bool) -> bool {
+        self.held = held;
         self.release |= self.sent && (!held || (released && pressed));
         self.press |= pressed && (!self.sent || self.release);
-        !self.release && (held || self.press)
+        self.down()
+    }
+    fn down(&self) -> bool {
+        !self.release && (self.held || self.press)
     }
     fn commit(&mut self, down: bool) {
         self.sent = down;
@@ -250,6 +255,8 @@ impl Controls {
         }
         if spectator || s.spectator_view().is_some() {
             self.latched = Default::default();
+            self.hook_button = TickButton::default();
+            self.jump_button = TickButton::default();
             self.action_target = None;
             self.icons = false;
             let (following, pos) = s.spectator_view().unwrap_or((-1, [0, 0]));
@@ -387,8 +394,10 @@ impl Controls {
         if !self.hook_button.press {
             self.action_target = None;
         }
-        self.input.jump = false;
-        self.input.hook = false;
+        // A network tick can precede the next frame. Keep held buttons,
+        // consume a tap once and deliver a queued re-press after the release.
+        self.input.jump = self.jump_button.down();
+        self.input.hook = self.hook_button.down();
     }
     fn send(&mut self, c: &mut Client) -> Result<()> {
         self.send_input(c, None)

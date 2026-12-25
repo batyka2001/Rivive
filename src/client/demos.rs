@@ -372,7 +372,6 @@ impl Client {
         self.inventory = Default::default();
         self.emoticons.clear();
         self.messages.clear();
-        self.chat.commands.clear();
         self.alert = None;
         self.broadcast = None;
         self.vote = None;
