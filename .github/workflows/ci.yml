@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+
+  inventory:
+    name: DDNet Inventory & References
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Rivive
+        uses: actions/checkout@v4
+        with:
+          path: rivive
+
+      - name: Checkout DDNet 20.4 reference
+        uses: actions/checkout@v4
+        with:
+          repository: ddnet/ddnet
+          ref: 81a2cb137033e75048ef3427432bc381720f6766
+          path: ddnet
+          persist-credentials: false
+
+      - name: Check inventories and reference fixtures
+        working-directory: rivive
+        run: |
+          python3 tests/client_inventory.py --check
+          python3 tests/menu_inventory.py --check
+          python3 tests/protocol_inventory.py --check
+          python3 tests/world_inventory.py --check
+          python3 tests/browser_reference.py --check
+          python3 tests/skins_reference.py --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (desktop)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Clippy (headless)
+        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test (desktop)
+        run: cargo test --locked
+
+      - name: Test (headless)
+        run: cargo test --locked --no-default-features
+
+  build:
+    name: Release Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release (desktop)
+        run: |
+          cargo build --release --locked
+          ./target/release/rivive --version
+
+      - name: Build release (headless)
+        run: |
+          cargo build --release --locked --no-default-features
+          ./target/release/rivive --version
