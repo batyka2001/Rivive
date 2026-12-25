@@ -8,7 +8,7 @@
 
 ## Команды
 
-Найдено уникальных имён в оригинале — 113. Из них встречаются в подсказках Rivive — 110. Требуют сопоставления по поведению или переноса — 3.
+Найдено уникальных имён в оригинале — 113. Из них встречаются в подсказках Rivive — 113. Требуют сопоставления по поведению или переноса — 0.
 
 | Имя в DDNet | Подсказка Rivive | Регистрация в DDNet |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 | `add_foe` | F1 | [friends.cpp#L52](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/friends.cpp#L52) |
 | `add_friend` | F1 | [friends.cpp#L58](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/friends.cpp#L58) |
 | `begin_favorite_group` | F1 | [client.cpp#L4711](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4711) |
-| `benchmark_quit` | — | [client.cpp#L4721](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4721) |
+| `benchmark_quit` | F1 | [client.cpp#L4721](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4721) |
 | `bind` | F1 | [binds.cpp#L320](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/binds.cpp#L320) |
 | `binds` | F1 | [binds.cpp#L321](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/binds.cpp#L321) |
 | `callvote` | F1 | [voting.cpp#L246](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/voting.cpp#L246) |
@@ -54,7 +54,7 @@
 | `console_page_down` | F1 | [console.cpp#L1826](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/console.cpp#L1826) |
 | `console_page_top` | F1 | [console.cpp#L1827](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/console.cpp#L1827) |
 | `console_page_up` | F1 | [console.cpp#L1825](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/console.cpp#L1825) |
-| `dbg_lognetwork` | — | [engine.cpp#L103](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/engine.cpp#L103) |
+| `dbg_lognetwork` | F1 | [engine.cpp#L103](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/engine.cpp#L103) |
 | `demo_play` | F1 | [client.cpp#L4717](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4717) |
 | `demo_slice_end` | F1 | [client.cpp#L4716](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4716) |
 | `demo_slice_start` | F1 | [client.cpp#L4715](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4715) |
@@ -77,7 +77,7 @@
 | `goto_tele` | F1 | [camera.cpp#L417](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/camera.cpp#L417) |
 | `gplay` | F1 | [ghost.cpp#L654](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/components/ghost.cpp#L654) |
 | `kill` | F1, bind | [gameclient.cpp#L195](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/game/client/gameclient.cpp#L195) |
-| `leak_ip_address_to_all_servers` | — | [serverbrowser.cpp#L126](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/serverbrowser.cpp#L126) |
+| `leak_ip_address_to_all_servers` | F1 | [serverbrowser.cpp#L126](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/serverbrowser.cpp#L126) |
 | `minimize` | F1 | [client.cpp#L4692](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4692) |
 | `net_reset` | F1 | [client.cpp#L4697](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4697) |
 | `ping` | F1 | [client.cpp#L4695](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/client/client.cpp#L4695) |

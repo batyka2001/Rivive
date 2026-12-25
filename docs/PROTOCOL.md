@@ -6,7 +6,7 @@
 
 ## Системные сообщения
 
-Найдено совпадений по идентификатору — 17 из 20.
+Найдено совпадений по идентификатору — 20 из 20.
 
 | Объявление DDNet | Имя расширения | Совпадение в Rust |
 | --- | --- | --- |
@@ -19,9 +19,9 @@
 | [`NETMSG_CLIENTVER`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L34) | `clientver@ddnet.tw` | [`client.rs#L61`](../src/client.rs#L61) |
 | [`NETMSG_PINGEX`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L35) | `ping@ddnet.tw` | [`client.rs#L63`](../src/client.rs#L63) |
 | [`NETMSG_PONGEX`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L36) | `pong@ddnet.tw` | [`client.rs#L64`](../src/client.rs#L64) |
-| [`NETMSG_CHECKSUM_REQUEST`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L37) | `checksum-request@ddnet.tw` | — |
-| [`NETMSG_CHECKSUM_RESPONSE`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L38) | `checksum-response@ddnet.tw` | — |
-| [`NETMSG_CHECKSUM_ERROR`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L39) | `checksum-error@ddnet.tw` | — |
+| [`NETMSG_CHECKSUM_REQUEST`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L37) | `checksum-request@ddnet.tw` | [`extensions.rs#L8`](../src/client/extensions.rs#L8) |
+| [`NETMSG_CHECKSUM_RESPONSE`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L38) | `checksum-response@ddnet.tw` | [`extensions.rs#L9`](../src/client/extensions.rs#L9) |
+| [`NETMSG_CHECKSUM_ERROR`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L39) | `checksum-error@ddnet.tw` | [`extensions.rs#L10`](../src/client/extensions.rs#L10) |
 | [`NETMSG_REDIRECT`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L40) | `redirect@ddnet.org` | [`transition.rs#L5`](../src/client/transition.rs#L5) |
 | [`NETMSG_RCON_CMD_GROUP_START`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L41) | `rcon-cmd-group-start@ddnet.org` | [`rcon.rs#L6`](../src/client/rcon.rs#L6) |
 | [`NETMSG_RCON_CMD_GROUP_END`](https://github.com/ddnet/ddnet/blob/81a2cb137033e75048ef3427432bc381720f6766/src/engine/shared/protocol_ex_msgs.h#L42) | `rcon-cmd-group-end@ddnet.org` | [`rcon.rs#L7`](../src/client/rcon.rs#L7) |

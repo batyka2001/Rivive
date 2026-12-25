@@ -6,6 +6,7 @@ use super::{
 };
 use anyhow::{bail, ensure};
 use rivive::map::{Cell, Document, PhysicsLayer};
+mod art;
 pub(super) mod backups;
 mod files;
 mod layers;
@@ -93,6 +94,10 @@ pub(super) struct Editor {
     stroke: BTreeMap<usize, Cell>,
     undo: VecDeque<Stroke>,
     redo: Vec<Stroke>,
+    art_undo: VecDeque<rivive::MapArtSnapshot>,
+    art_redo: Vec<rivive::MapArtSnapshot>,
+    undo_kind: VecDeque<bool>,
+    redo_kind: Vec<bool>,
     pub status: String,
     picker: Option<Box<practice::Practice>>,
     dialog: Option<files::Dialog>,
@@ -189,6 +194,10 @@ impl Editor {
             stroke: BTreeMap::new(),
             undo: VecDeque::new(),
             redo: vec![],
+            art_undo: VecDeque::new(),
+            art_redo: vec![],
+            undo_kind: VecDeque::new(),
+            redo_kind: vec![],
             status: String::new(),
             picker: None,
             dialog: None,
@@ -285,42 +294,86 @@ impl Editor {
             self.layer,
             std::mem::take(&mut self.stroke).into_iter().collect(),
         ));
+        self.undo_kind.push_back(false);
         self.redo.clear();
+        self.art_redo.clear();
+        self.redo_kind.clear();
         self.timer.changed();
         self.trim_history();
     }
     fn trim_history(&mut self) {
-        while self.undo.len() > self.history_limit
+        while self.undo_kind.len() > self.history_limit
             || (self.undo.len() > 1
                 && self.undo.iter().map(|s| s.1.len()).sum::<usize>() > 1_000_000)
         {
-            self.undo.pop_front();
+            if self.undo_kind.len() > self.history_limit {
+                if let Some(is_art) = self.undo_kind.pop_front() {
+                    if is_art {
+                        self.art_undo.pop_front();
+                    } else {
+                        self.undo.pop_front();
+                    }
+                }
+            } else if let Some(pos) = self.undo_kind.iter().position(|&is_art| !is_art) {
+                self.undo_kind.remove(pos);
+                self.undo.pop_front();
+            } else {
+                break;
+            }
         }
     }
     fn history(&mut self, redo: bool) {
         self.commit();
-        let Some(mut action) = (if redo {
-            self.redo.pop()
+        let Some(is_art) = (if redo {
+            self.redo_kind.pop()
         } else {
-            self.undo.pop_back()
+            self.undo_kind.pop_back()
         }) else {
             return;
         };
-        self.select_layer(action.0);
-        for (i, tile) in &mut action.1 {
-            let prev = self.doc.layer_cell(self.layer, *i).unwrap();
-            self.doc.set_layer_cell(self.layer, *i, *tile).unwrap();
-            self.overview.invalidate(*i, self.doc.map().width);
-            *tile = prev;
-        }
-        if self.layer == PhysicsLayer::Tele {
-            self.doc.refresh_exits();
-        }
-        if redo {
-            self.undo.push_back(action);
-            self.trim_history();
+        if is_art {
+            let Some(snap) = (if redo {
+                self.art_redo.pop()
+            } else {
+                self.art_undo.pop_back()
+            }) else {
+                return;
+            };
+            let prev = self.doc.swap_art_snapshot(snap);
+            if redo {
+                self.art_undo.push_back(prev);
+                self.undo_kind.push_back(true);
+                self.trim_history();
+            } else {
+                self.art_redo.push(prev);
+                self.redo_kind.push(true);
+            }
         } else {
-            self.redo.push(action);
+            let Some(mut action) = (if redo {
+                self.redo.pop()
+            } else {
+                self.undo.pop_back()
+            }) else {
+                return;
+            };
+            self.select_layer(action.0);
+            for (i, tile) in &mut action.1 {
+                let prev = self.doc.layer_cell(self.layer, *i).unwrap();
+                self.doc.set_layer_cell(self.layer, *i, *tile).unwrap();
+                self.overview.invalidate(*i, self.doc.map().width);
+                *tile = prev;
+            }
+            if self.layer == PhysicsLayer::Tele {
+                self.doc.refresh_exits();
+            }
+            if redo {
+                self.undo.push_back(action);
+                self.undo_kind.push_back(false);
+                self.trim_history();
+            } else {
+                self.redo.push(action);
+                self.redo_kind.push(false);
+            }
         }
         self.timer.changed();
         self.dirty = true;
@@ -341,8 +394,12 @@ impl Editor {
         if self.history_limit != opts.cl_editor_max_history as usize {
             self.history_limit = opts.cl_editor_max_history as usize;
             self.trim_history();
-            if self.redo.len() > self.history_limit {
-                self.redo.drain(..self.redo.len() - self.history_limit);
+            while self.redo_kind.len() > self.history_limit {
+                if self.redo_kind.remove(0) {
+                    self.art_redo.remove(0);
+                } else {
+                    self.redo.remove(0);
+                }
             }
         }
         let area = Rect::new(LEFT, TOP, 1024. - LEFT, 720. - TOP - BOTTOM);
@@ -1052,6 +1109,75 @@ mod tests {
         editor.history(true);
         assert_eq!(editor.layer, Speedup);
         assert_eq!(digest(&editor.doc.encode()?), digest(&data));
+        Ok(())
+    }
+
+    #[test]
+    fn art_commands_undo_redo_interleaved_with_physics() -> Result<()> {
+        let mut editor = Editor::new(Document::new(32, 16)?, "Art".into(), None);
+        editor.paint([3, 5], [1, 0, 0, 0, 0, 0]);
+        editor.commit();
+        editor.art_command("editor_add_image", "grass_main")?;
+        editor.art_command("editor_add_tile_layer", "Decor 32 16 bg")?;
+        editor.art_command("editor_set_tile", "0 4 5 17 2")?;
+        editor.art_command("editor_add_quad_layer", "Sky -1 bg")?;
+        editor.art_command("editor_add_quad", "0 10 20 128 64")?;
+        editor.art_command("editor_add_env", "Pulse 4")?;
+        editor.art_command("editor_add_env_point", "0 0 1 1 1 1")?;
+        editor.art_command("editor_add_env_point", "0 1000 0.5 0.5 0.5 1")?;
+        editor.art_command("editor_add_sound", "Wind 1")?;
+        editor.art_command("editor_add_sound_layer", "Ambience 0 bg")?;
+        editor.art_command("editor_add_sound_source", "0 64 96 400")?;
+        editor.art_command("editor_tune_zone", "2 gravity 0.25")?;
+        assert_eq!(
+            editor.art_command("editor_zone_list", "")?,
+            "tune_zone 2 gravity 0.25"
+        );
+        assert!(
+            editor
+                .art_command("editor_tune_zone", "2 unknown_param 1")
+                .is_err()
+        );
+
+        // Undo zone tuning, sound source, and check state
+        editor.history(false);
+        assert_eq!(
+            editor.art_command("editor_zone_list", "")?,
+            "no zone tunings"
+        );
+        editor.history(false);
+        assert!(editor.doc.sound_layers()[0].sources.is_empty());
+
+        // Redo both
+        editor.history(true);
+        assert_eq!(editor.doc.sound_layers()[0].sources.len(), 1);
+        editor.history(true);
+        assert_eq!(editor.doc.zone_tuning_value(2, "gravity"), Some(0.25));
+
+        // Undo all 12 art steps + 1 physics stroke
+        for _ in 0..12 {
+            editor.history(false);
+        }
+        assert!(editor.doc.tile_layers().is_empty());
+        assert!(editor.doc.quad_layers().is_empty());
+        assert!(editor.doc.images().is_empty());
+        assert!(editor.doc.envelopes().is_empty());
+        assert!(editor.doc.sound_tracks().is_empty());
+        assert!(editor.doc.sound_layers().is_empty());
+        assert_eq!(editor.doc.map().tile(3, 5), 1);
+        editor.history(false);
+        assert_eq!(editor.doc.map().tile(3, 5), 0);
+
+        // Redo physics + all art steps
+        for _ in 0..13 {
+            editor.history(true);
+        }
+        assert_eq!(editor.doc.map().tile(3, 5), 1);
+        assert_eq!(editor.doc.tile_layer_tile(0, 4, 5), Some([17, 2]));
+        assert_eq!(editor.doc.quad_layers()[0].quads.len(), 1);
+        assert_eq!(editor.doc.envelopes()[0].points.len(), 2);
+        assert_eq!(editor.doc.sound_layers()[0].sources.len(), 1);
+        assert_eq!(editor.doc.zone_tuning_value(2, "gravity"), Some(0.25));
         Ok(())
     }
 }

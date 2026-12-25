@@ -457,6 +457,9 @@ struct App {
     pending: Option<reconnect::Pending>,
     // Some(active) until the secondary socket has joined the new world.
     restore_dummy: Option<bool>,
+    // Remembers a Dummy-first cross-port redirect briefly so a pair redirect
+    // still transfers Dummy when Main's redirect arrives on a later tick.
+    dummy_redirect: Option<(std::net::SocketAddr, bool, Instant)>,
     reconnect_timeout: u64,
     reconnect_full: u64,
     replay_job: Option<rivive::ReplayJob>,
@@ -544,6 +547,7 @@ impl App {
             ghost_alpha: 40,
             pending: None,
             restore_dummy: None,
+            dummy_redirect: None,
             reconnect_full: 5,
             reconnect_timeout: 120,
             replay_job: None,
@@ -602,6 +606,7 @@ impl App {
         self.library = None;
         self.pending = None;
         self.restore_dummy = None;
+        self.dummy_redirect = None;
         self.error.clear();
         self.selected = false;
         self.controls = Controls::default();
@@ -633,6 +638,7 @@ impl App {
         self.voting = Default::default();
         self.pending = None;
         self.restore_dummy = None;
+        self.dummy_redirect = None;
         if self.remote.open {
             self.keys.console_open = false;
         }

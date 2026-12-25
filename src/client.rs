@@ -1368,6 +1368,11 @@ impl Client {
     pub fn stop_map_sounds(&mut self) {
         self.map_sounds.clear();
     }
+    pub fn set_network_log(&mut self, log: Option<crate::NetworkLog>) {
+        if let Some(net) = &mut self.net.0 {
+            net.set_network_log(log);
+        }
+    }
     fn sound(&mut self, event: SoundEvent) {
         if self.config.visuals && self.sounds.len() < 64 {
             self.sounds.push_back(event);
@@ -1546,6 +1551,11 @@ impl Client {
             0 => match Uuid::from_slice(r.take(16)?)? {
                 extensions::WHAT_IS if self.playback.is_none() => {
                     if let Some(reply) = extensions::answer(r.0) {
+                        self.net.send(reply, true)?;
+                    }
+                }
+                extensions::CHECKSUM_REQUEST if self.playback.is_none() => {
+                    if let Some(reply) = extensions::checksum_reply(r.0) {
                         self.net.send(reply, true)?;
                     }
                 }

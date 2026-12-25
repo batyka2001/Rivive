@@ -760,3 +760,62 @@ RIVIVE_GAMESCOPE=1 bash tests/demo_controls_gui.sh ./rivive
 ```
 
 В режиме Gamescope тест проверяет команды F1 и сохранение через окно на виртуальном дисплее. Сравнение пикселей при скрытии панели доступно в варианте с Xvfb. Проверка утилитой DDNet охватывает разбор демо и чтение чата. Графический проигрыватель DDNet и старые версии Teeworlds на этих файлах не проверялись.
+
+## Перенаправление пары с Dummy и CI в 0.10.50
+
+Исправлена гонка при серверном `NETMSG_REDIRECT` с подключённым Dummy ([`transition.rs`](../src/client/transition.rs), [`dummy.rs`](../src/desktop/dummy.rs), [`reconnect.rs`](../src/desktop/reconnect.rs)). Если Dummy получает `NETMSG_REDIRECT` на другой порт раньше основного клиента, Dummy немедленно отключается (как в DDNet `client.cpp`), а `App` кратко запоминает целевой порт и флаг активности. Если в течение 5 секунд основной клиент получает `NETMSG_REDIRECT` на тот же порт, пара переносится и восстанавливает управление (`d.active` и `swap_aim`). Если перенаправлен только Dummy, он остаётся отключённым.
+
+Добавлен рабочий процесс GitHub Actions ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) против зафиксированного DDNet 20.4 (`81a2cb137`) и сквозные тесты в [`network.rs`](../src/desktop/network.rs) с прозрачным UDP redirect-прокси перед двумя локальными `DDNet-Server` (переход с `Tutorial` на `LearnToPlay`, 0.6 и 0.7, порядок Main-first и Dummy-first, `cl_dummy 0` и `1`, фиксированные `cl_port` и `cl_dummy_port`, а также перенаправление только Dummy):
+
+```bash
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --lib client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::network -- --include-ignored --nocapture
+```
+
+Стандартный `DDNet-Server` из `81a2cb137` не имеет встроенной команды FIFO или RCON для отправки `NETMSG_REDIRECT`, поэтому пакет по UDP формирует локальный redirect-прокси перед двумя реальными `DDNet-Server`. Перенос пары на публичном или модифицированном сервере с серверным модом перенаправления не проверялся.
+
+## Фазы 1.2, 1.3 и команды консоли 113/113 в 0.10.50
+
+- **Сообщения 0.7 `Sv_ServerSettings`, `Sv_GameMsg` и Dummy.** Изменения внесены в [`events.rs`](../src/client/events.rs), [`seven.rs`](../src/seven.rs), [`voting.rs`](../src/desktop/voting.rs), [`pause.rs`](../src/desktop/pause.rs) и [`sixup.rs`](../tests/sixup.rs).
+  - Добавлен обход через RCON для `PlayerVote::Spectate` и `kick_minimum_unmet()` в паритете с `PlayerVote::Kick` и DDNet 0.7.
+  - Сообщение `Sv_GameMsg` (`h == 21 << 1`) теперь принимается только по `vital`-чанкам, как `Sv_VoteSet` и `Sv_ServerSettings`.
+  - Убрано 1-кадровое мигание списка игроков при переключении на вкладку `Kick` под ограничением `kick_minimum_unmet`.
+  - Добавлены модульные тесты доступности кнопок меню паузы (`team_lock`, `player_slots`, `team_change_wait`) и голосования для `cl_dummy 0` и `1`, а также живые проверки на `DDNet-Server` (`desktop::voting::tests::voting_restrictions_follow_cl_dummy_on_seven_server` и расширенный `seven_live_server_settings_and_dummy_votes` для пары Main и Dummy).
+  - Живой тест автобаланса с подключённым Dummy на ванильном Teeworlds 0.7.5 и проверка переключения команд на публичном сервере с `lock_teams` в реальной игре остаются вне CI, так как в CI нет бинарного файла `teeworlds_srv` 0.7.5.
+- **Гоночные 0.7-демо и экспорт из 0.7 в 0.6.** Изменения внесены в [`tests/demo7.rs`](../tests/demo7.rs).
+  - Добавлен сквозной тест `race7_flags_survive_native_playback_and_legacy_export`. Он записывает 0.7-демо с `GameDataRace` (`RACEFLAG_HIDE_KILLMSG | RACEFLAG_FINISHMSG_AS_CHAT`, точность 3), `Sv_RaceFinish` и `Sv_KillMsg`, проверяет перенос финиша в чат и скрытие уведомлений об убийствах с сохранением статистики в нативном 0.7-демо и в экспортированной 0.6-копии (`export_demo6`), а также разбор экспортированного файла утилитой `demo_extract_chat` из DDNet `81a2cb137`.
+  - Воспроизведение экспортированных файлов в графическом клиенте DDNet и старых проигрывателях Teeworlds не проверялось.
+- **Команды консоли 113 из 113.** Изменения внесены в [`console.rs`](../src/desktop/console.rs), [`runtime.rs`](../src/desktop/runtime.rs), [`diagnostics.rs`](../src/desktop/diagnostics.rs), [`browser.rs`](../src/desktop/browser.rs), [`transport.rs`](../src/transport.rs) и [`INTERFACES.md`](INTERFACES.md).
+  - Реализованы все 3 недостающие команды DDNet: `benchmark_quit <seconds> <file>`, `dbg_lognetwork` (дампы `dumps/network_{sent,recv}_<timestamp>.txt` через `NetworkLog`) и `leak_ip_address_to_all_servers` (отменяемый пул опроса серверов браузера с лимитом 8 потоков или 1 при фиксированном `cl_contact_port`).
+  - Пройдены модульные тесты и сверка `original_console_inventory` против DDNet `81a2cb137` (113 из 113 команд).
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo test --locked --no-default-features
+cargo test --locked --release --bin rivive original_console_inventory -- --ignored
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin rivive desktop::voting -- --include-ignored --nocapture
+DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
+DDNET_DEMO_EXTRACT_CHAT=/tmp/rv-demo-tools/demo_extract_chat cargo test --locked --release --test demo7 -- --nocapture
+```
+
+## Редактор, звук карт и контрольные суммы протокола в 0.10.50
+
+- **Контрольные суммы протокола (20 из 20 системных расширений).** Изменения внесены в [`extensions.rs`](../src/client/extensions.rs), [`client.rs`](../src/client.rs) и [`PROTOCOL.md`](PROTOCOL.md).
+  - Реализованы `NETMSG_CHECKSUM_REQUEST`, `NETMSG_CHECKSUM_RESPONSE` и `NETMSG_CHECKSUM_ERROR` с солью `salt@checksum.ddnet.tw` (`db877f2b-2ddb-3ba6-9f67-a6d169ec671d`), кодами ошибок `1..=5` и надёжным ответом (`vital`) по `SHA256(salt || req_uuid || start_be || end_be || bytes[start..end])` по эталону `CClient::HandleChecksum` из DDNet `81a2cb137`.
+  - Добавлены модульные и loopback-тесты для 0.6 и 0.7 (`checksum_hashes_salt_uuid_bounds_and_slice`, `checksum_error_codes_and_short_requests`, `checksum_requests_use_reliable_replies_and_ignore_demo_playback`).
+  - Rivive не имеет бинарной структуры C++ `CConfig`, поэтому диапазон байтов вычисляется по исполняемому файлу клиента (`current_exe`), а не по `m_Checksum.m_Data.m_Config`.
+- **Редактор и звук карт.** Изменения внесены в [`map/document/art.rs`](../src/map/document/art.rs), [`desktop/editor/art.rs`](../src/desktop/editor/art.rs), [`editor.rs`](../src/desktop/editor.rs), [`console.rs`](../src/desktop/console.rs) и [`tests/maps.rs`](../tests/maps.rs).
+  - Добавлен API формата DATA v4 без потерь и перекодировщик `Document` для декоративных тайловых слоёв, слоёв четырёхугольников (152-байтный формат), внешних и встроенных изображений и звуковых дорожек, огибающих с ключевыми точками и касательными Безье, звуковых слоёв v10 с круглыми и прямоугольными источниками и параметров `tune` и `tune_zone`. При отсутствии правок сохранён прежний байт-в-байт путь.
+  - В `Editor` и консоль добавлены операции отмены и повтора и команды `editor_add_tile_layer`, `editor_set_tile`, `editor_add_quad_layer`, `editor_add_quad`, `editor_add_image`, `editor_add_sound`, `editor_add_env`, `editor_add_env_point`, `editor_add_sound_layer`, `editor_add_sound_source`, `editor_tune_zone` и `editor_zone_list` без изменения существующей раскладки физики и `tests/editor_gui.sh`.
+  - Проверены сквозной цикл `art_resources_envelopes_sounds_and_zone_tuning_roundtrip` (`Document::open`, `Map::read`, `Datafile::sound_sources`, детерминированное повторное сохранение и `playtest()`), модульные тесты `map::document::art` и `art_commands_undo_redo_interleaved_with_physics`.
+  - Интерактивное визуальное редактирование четырёхугольников, огибающих и источников звука мышью поверх живой `Scene` в окне редактора остаётся в работе, сейчас управление идёт через `Document` API и консольные команды `editor_*`.
+
+```bash
+python3 tests/protocol_inventory.py --check
+cargo test --locked --test maps
+cargo test --locked --lib map::document::art
+cargo test --locked --lib client::extensions
+cargo test --locked --bin rivive desktop::editor
+```

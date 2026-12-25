@@ -106,7 +106,7 @@ pub(super) struct Dummy {
     pub active: bool,
     // App.controls always belongs to the player under direct control.
     pub(super) other: Controls,
-    aim: Vec2,
+    pub(super) aim: Vec2,
     mode: Mode,
     settings: Settings,
     last_hit: Option<i32>,
@@ -354,6 +354,7 @@ impl App {
 
     fn remove_dummy(&mut self, message: String) {
         self.restore_dummy = None;
+        self.dummy_redirect = None;
         self.remote.forget_pair();
         self.dummy_settings.release();
         if let Some(mut d) = self.dummy.take() {
@@ -394,6 +395,7 @@ impl App {
                 "Подождите перед повторным входом"
             )
         );
+        self.dummy_redirect = None;
         self.last_dummy = Some(Instant::now());
         self.dummy = Some(Dummy::new(
             main.connect_dummy_bound(self.dummy_bind.clone())?,
@@ -596,8 +598,15 @@ impl App {
             self.keys.reset();
         }
         if let Err(e) = result {
+            let redirected = match d.client.take_server_transition() {
+                Some(rivive::ServerTransition::Redirect(peer)) => Some((peer, d.active)),
+                _ => None,
+            };
             eprintln!("Dummy: {e:#}");
             self.remove_dummy(format!("Dummy · {e}"));
+            if let Some((peer, active)) = redirected {
+                self.dummy_redirect = Some((peer, active, Instant::now()));
+            }
         } else {
             if controlling_dummy {
                 main.sounds.clear();

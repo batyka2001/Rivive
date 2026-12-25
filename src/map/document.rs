@@ -1,4 +1,5 @@
 //! Preserve unknown DATA items and unedited compressed blocks.
+mod art;
 mod courses;
 mod layers;
 mod portal_run;
@@ -12,6 +13,8 @@ pub struct Document {
     game_block: usize,
     edited: std::collections::BTreeSet<PhysicsLayer>,
     map: Map,
+    art: crate::map_art::ArtState,
+    art_dirty: bool,
 }
 fn put(buf: &mut [u8], index: usize, value: usize) {
     buf[index * 4..index * 4 + 4].copy_from_slice(&(value as u32).to_le_bytes());
@@ -136,11 +139,14 @@ impl Document {
                     || file.sizes.is_some() && size + file.offsets.len() == source.len()),
             "unexpected map footer or invalid file size"
         );
+        let art = art::parse_art(&file);
         Ok(Self {
             source,
             game_block,
             edited: Default::default(),
             map,
+            art,
+            art_dirty: false,
         })
     }
     pub fn map(&self) -> &Map {
@@ -173,6 +179,9 @@ impl Document {
         Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
+        if self.art_dirty {
+            return self.encode_with_art();
+        }
         let file = Datafile::parse(&self.source)?;
         let offsets = 9 + 3 * word(&self.source, 4)? + word(&self.source, 5)?;
         let blocks = file.offsets.len() / 4;

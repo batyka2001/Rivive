@@ -155,6 +155,8 @@ impl Session {
         app.keys.dt = now.duration_since(self.last_frame).as_secs_f32();
         app.keys.sub_tick_aiming = app.options.cl_sub_tick_aiming != 0;
         self.last_frame = now;
+        app.step_benchmark(app.keys.dt);
+        app.sync_network_log();
         let cursor = app.keys.cursor;
         app.update_touch();
         self.controller.poll(app);

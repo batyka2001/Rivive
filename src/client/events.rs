@@ -81,13 +81,16 @@ impl Client {
     pub fn player_vote_enabled(&self, kind: PlayerVote) -> bool {
         self.server_settings7().is_none_or(|rules| match kind {
             PlayerVote::Kick => rules.kick_vote || self.rcon.authenticated,
-            PlayerVote::Spectate => rules.spec_vote,
+            PlayerVote::Spectate => rules.spec_vote || self.rcon.authenticated,
         })
     }
 
     // The server also deduplicates addresses. We can only tell when there
     // are definitely too few active players, never guarantee eligibility.
     pub fn kick_minimum_unmet(&self) -> Option<usize> {
+        if self.rcon.authenticated {
+            return None;
+        }
         let min = self.server_settings7()?.kick_min;
         if min == 0 {
             return None;
@@ -636,6 +639,40 @@ mod tests {
         assert_eq!(c.vote_options, ["Second"]);
         c.message(true, Reader(&Message::game(11).0))?;
         assert!(c.vote_options.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rcon_auth_bypasses_seven_player_vote_restrictions() -> Result<()> {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let mut c = Client::connect(
+            socket.local_addr()?,
+            Config {
+                sixup: true,
+                ..Default::default()
+            },
+        )?;
+        c.sixup.as_mut().unwrap().settings = Some(crate::ServerSettings7 {
+            kick_vote: false,
+            kick_min: 3,
+            spec_vote: false,
+            team_lock: false,
+            team_balance: false,
+            player_slots: 16,
+        });
+        let mut s = Snapshot::default();
+        s.items.insert(10 << 16, vec![1, 0, 0, 0, 0]);
+        s.items.insert((10 << 16) | 1, vec![0, 1, 0, 0, 0]);
+        c.history.push(s);
+
+        assert!(!c.player_vote_enabled(PlayerVote::Kick));
+        assert!(!c.player_vote_enabled(PlayerVote::Spectate));
+        assert_eq!(c.kick_minimum_unmet(), Some(3));
+
+        c.rcon.authenticated = true;
+        assert!(c.player_vote_enabled(PlayerVote::Kick));
+        assert!(c.player_vote_enabled(PlayerVote::Spectate));
+        assert_eq!(c.kick_minimum_unmet(), None);
         Ok(())
     }
 }

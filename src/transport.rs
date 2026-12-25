@@ -10,6 +10,7 @@ use std::{
     collections::VecDeque,
     io::ErrorKind,
     net::{SocketAddr, UdpSocket},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -274,6 +275,63 @@ impl NetworkStats {
     }
 }
 
+struct NetworkLogFiles {
+    sent: std::fs::File,
+    recv: std::fs::File,
+    started: Instant,
+}
+
+#[derive(Clone)]
+pub struct NetworkLog(Arc<Mutex<NetworkLogFiles>>);
+
+impl NetworkLog {
+    pub fn open(sent: &std::path::Path, recv: &std::path::Path) -> Result<Self> {
+        let create = |path: &std::path::Path| -> Result<std::fs::File> {
+            let mut options = std::fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options
+                .open(path)
+                .with_context(|| format!("create {}", path.display()))
+        };
+        let sent_file = create(sent)?;
+        let recv_file = match create(recv) {
+            Ok(file) => file,
+            Err(e) => {
+                let _ = std::fs::remove_file(sent);
+                return Err(e);
+            }
+        };
+        Ok(Self(Arc::new(Mutex::new(NetworkLogFiles {
+            sent: sent_file,
+            recv: recv_file,
+            started: Instant::now(),
+        }))))
+    }
+
+    fn log(&self, sent: bool, data: &[u8]) {
+        use std::{fmt::Write as _, io::Write as _};
+        if let Ok(mut files) = self.0.lock() {
+            let elapsed = files.started.elapsed().as_secs_f64();
+            let mut line = format!("[{elapsed:.6}] {} bytes:", data.len());
+            for &b in data {
+                let _ = write!(line, " {b:02x}");
+            }
+            line.push('\n');
+            let file = if sent {
+                &mut files.sent
+            } else {
+                &mut files.recv
+            };
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+}
+
 pub struct Transport {
     pub settings: ConnectionSettings,
     resend_requests: ResendRequests,
@@ -285,8 +343,13 @@ pub struct Transport {
     last_recv: Instant,
     last_sent: Instant,
     channel: Channel,
+    log: Option<NetworkLog>,
 }
 impl Transport {
+    pub fn set_network_log(&mut self, log: Option<NetworkLog>) {
+        self.log = log;
+    }
+
     pub(crate) fn receive_age(&self) -> Duration {
         self.last_recv.elapsed()
     }
@@ -317,19 +380,28 @@ impl Transport {
             last_recv: now,
             last_sent: now,
             channel: Channel::default(),
+            log: None,
         })
     }
+    fn send_raw(&mut self, bytes: &[u8]) -> Result<()> {
+        let n = self.socket.send(bytes)?;
+        self.stats.sent(n);
+        if let Some(log) = &self.log {
+            log.log(true, &bytes[..n]);
+        }
+        self.last_sent = Instant::now();
+        Ok(())
+    }
     fn send_packet(&mut self, flags: u8, count: u8, data: Vec<u8>) -> Result<()> {
-        self.stats.sent(self.socket.send(&encode(
+        let wire = encode(
             self.channel.ack,
             flags,
             count,
             data,
             self.token,
             self.local_token.is_some(),
-        ))?);
-        self.last_sent = Instant::now();
-        Ok(())
+        );
+        self.send_raw(&wire)
     }
     pub fn send(&mut self, msg: Message, vital: bool) -> Result<()> {
         let msg = if self.local_token.is_some() {
@@ -408,14 +480,19 @@ impl Transport {
             if !all && p.sent.elapsed() < Duration::from_secs(1) {
                 break;
             }
-            self.stats.sent(self.socket.send(&encode(
+            let wire = encode(
                 self.channel.ack,
                 0,
                 1,
                 chunk(&p.data, Some(p.seq), true, self.local_token.is_some()),
                 self.token,
                 self.local_token.is_some(),
-            ))?);
+            );
+            let n = self.socket.send(&wire)?;
+            self.stats.sent(n);
+            if let Some(log) = &self.log {
+                log.log(true, &wire[..n]);
+            }
             self.stats.retransmits += 1;
             p.sent = Instant::now();
             self.last_sent = p.sent;
@@ -465,6 +542,9 @@ impl Transport {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e).context("UDP receive"),
             };
+            if let Some(log) = &self.log {
+                log.log(false, &bytes[..n]);
+            }
             self.stats.received_packets += 1;
             self.stats.received_bytes += n as u64;
             // This message carries display metadata only. It must not update
@@ -501,9 +581,7 @@ impl Transport {
                         let peer = p.body[1..5].try_into()?;
                         if peer != [255; 4] {
                             self.token = Some(peer);
-                            self.stats
-                                .sent(self.socket.send(&control7(local, self.token))?);
-                            self.last_sent = Instant::now();
+                            self.send_raw(&control7(local, self.token))?;
                         }
                         continue;
                     }
@@ -562,12 +640,11 @@ impl Transport {
         }
         if !self.online {
             if self.last_sent.elapsed() >= Duration::from_millis(500) {
-                self.stats.sent(if let Some(local) = self.local_token {
-                    self.socket.send(&control7(local, self.token))?
+                if let Some(local) = self.local_token {
+                    self.send_raw(&control7(local, self.token))?;
                 } else {
-                    self.socket.send(CONNECT)?
-                });
-                self.last_sent = Instant::now();
+                    self.send_raw(CONNECT)?;
+                }
             }
         } else {
             if request {
@@ -871,5 +948,27 @@ mod tests {
         assert_eq!(c.pending.len(), 1);
         c.acknowledge(1);
         assert!(c.pending.is_empty());
+    }
+
+    #[test]
+    fn network_log_records_sent_and_received_packets() -> Result<()> {
+        let id = uuid::Uuid::new_v4();
+        let sent_path = std::env::temp_dir().join(format!("rivive-netlog-sent-{id}.txt"));
+        let recv_path = std::env::temp_dir().join(format!("rivive-netlog-recv-{id}.txt"));
+        let log = NetworkLog::open(&sent_path, &recv_path)?;
+        let (peer, mut c) = pair(false)?;
+        c.set_network_log(Some(log));
+        c.send(Message::system(17).string("ping"), true)?;
+        let wire = encode(0, CONTROL, 0, vec![0], c.token, false);
+        peer.send_to(&wire, c.socket.local_addr()?)?;
+        c.poll()?;
+        c.set_network_log(None);
+        let sent = std::fs::read_to_string(&sent_path)?;
+        let recv = std::fs::read_to_string(&recv_path)?;
+        let _ = std::fs::remove_file(&sent_path);
+        let _ = std::fs::remove_file(&recv_path);
+        assert!(sent.contains("bytes:"));
+        assert!(recv.contains("bytes:"));
+        Ok(())
     }
 }
