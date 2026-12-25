@@ -15,11 +15,18 @@ const SERIES: usize = 5;
 pub(super) struct Overlay {
     pub(super) graphs: u8,
     pub(super) tuning: u8,
+    network_log: Option<(rivive::NetworkLog, std::path::PathBuf, std::path::PathBuf)>,
     last: Option<(Instant, bool, NetworkStats)>,
     worst_frame: f32,
     samples: VecDeque<[f32; SERIES]>,
 }
 impl Overlay {
+    #[cfg(test)]
+    pub(super) fn network_log_paths(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        self.network_log
+            .as_ref()
+            .map(|(_, sent, recv)| (sent.clone(), recv.clone()))
+    }
     pub fn reset(&mut self) {
         self.last = None;
         self.worst_frame = 0.;
@@ -179,6 +186,17 @@ fn draw_tuning(c: &Canvas, client: &Client, mode: u8) {
     }
 }
 impl App {
+    pub(super) fn sync_network_log(&mut self) {
+        let Some((log, _, _)) = &self.diagnostics.network_log else {
+            return;
+        };
+        if let Some(c) = &mut self.client {
+            c.set_network_log(Some(log.clone()));
+        }
+        if let Some(d) = &mut self.dummy {
+            d.client.set_network_log(Some(log.clone()));
+        }
+    }
     pub fn render_diagnostics(&mut self, c: &Canvas, now: Instant) {
         if self.diagnostics.graphs != 0
             && let Some(n) = self.active_client().network_stats()
@@ -209,6 +227,40 @@ impl App {
                 self.console.print(format!("{name}  {setting}"));
                 if self.diagnostics.graphs == 0 {
                     self.diagnostics.reset();
+                }
+            }
+            "dbg_lognetwork" => {
+                ensure!(arg.is_empty(), "usage: dbg_lognetwork");
+                if let Some((_, sent, recv)) = self.diagnostics.network_log.take() {
+                    if let Some(c) = &mut self.client {
+                        c.set_network_log(None);
+                    }
+                    if let Some(d) = &mut self.dummy {
+                        d.client.set_network_log(None);
+                    }
+                    self.console.print(format!(
+                        "dbg_lognetwork  0  ({}, {})",
+                        sent.display(),
+                        recv.display()
+                    ));
+                } else {
+                    let dir = demos::directory()?.with_file_name("dumps");
+                    std::fs::create_dir_all(&dir)?;
+                    let stamp =
+                        chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+                            .format("%Y-%m-%d_%H-%M-%S_%6f");
+                    let sent = dir.join(format!("network_sent_{stamp}.txt"));
+                    let recv = dir.join(format!("network_recv_{stamp}.txt"));
+                    let log = rivive::NetworkLog::open(&sent, &recv)?;
+                    if let Some(c) = &mut self.client {
+                        c.set_network_log(Some(log.clone()));
+                    }
+                    if let Some(d) = &mut self.dummy {
+                        d.client.set_network_log(Some(log.clone()));
+                    }
+                    self.console.print(format!("sent: {}", sent.display()));
+                    self.console.print(format!("recv: {}", recv.display()));
+                    self.diagnostics.network_log = Some((log, sent, recv));
                 }
             }
             "ping" => {

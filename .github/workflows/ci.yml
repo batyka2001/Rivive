@@ -184,9 +184,43 @@ jobs:
         run: |
           cargo test --locked --release --lib client::transition::tests::reconnect_redirect_and_reload_on_original_servers -- --ignored --nocapture
           cargo test --locked --release --bin rivive desktop::network -- --include-ignored --nocapture
+          cargo test --locked --release --bin rivive desktop::voting -- --include-ignored --nocapture
           cargo test --locked --test server -- --ignored --nocapture
           cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
           cargo test --locked --release --bin rivive desktop::dummy -- --include-ignored --nocapture
           cargo test --locked --bin rivive console_on_original_server -- --ignored --nocapture
           cargo test --locked --release --test live_demo -- --ignored
+          cargo test --locked --release --test demo7 -- --nocapture
           cargo test --locked --release --test demo -- --ignored --nocapture
+
+  vulkan-benchmark:
+    name: Software Vulkan benchmark_demo_frames
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Rivive
+        uses: actions/checkout@v4
+        with:
+          path: rivive
+
+      - name: Install Vulkan software driver & system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libdbus-1-dev \
+            mesa-vulkan-drivers \
+            libvulkan1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rivive -> target
+
+      - name: Run benchmark_demo_frames (lavapipe)
+        working-directory: rivive
+        run: cargo test --locked --release --bin rivive benchmark_demo_frames -- --ignored --nocapture

@@ -27,4 +27,4 @@ pub use client::{
     ServerText, ServerTransition, SoundEvent, Split, State, TeamSave, TeeColors, ViewInfo, Vote,
 };
 pub use physics::{BeamFrame, HookPath, Pose, PredictionOptions, Projectile};
-pub use transport::{ConnectionSettings, NetworkStats};
+pub use transport::{ConnectionSettings, NetworkLog, NetworkStats};

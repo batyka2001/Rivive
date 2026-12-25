@@ -1368,6 +1368,11 @@ impl Client {
     pub fn stop_map_sounds(&mut self) {
         self.map_sounds.clear();
     }
+    pub fn set_network_log(&mut self, log: Option<crate::NetworkLog>) {
+        if let Some(net) = &mut self.net.0 {
+            net.set_network_log(log);
+        }
+    }
     fn sound(&mut self, event: SoundEvent) {
         if self.config.visuals && self.sounds.len() < 64 {
             self.sounds.push_back(event);

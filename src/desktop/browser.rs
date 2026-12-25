@@ -401,6 +401,8 @@ pub struct Browser {
     pub lan: bool,
     latency: latency::Cache,
     measuring: Option<Receiver<(SocketAddr, bool, Ping)>>,
+    ping_token: Option<std::sync::Arc<()>>,
+    pings: Option<Receiver<(SocketAddr, bool, Ping)>>,
 }
 impl Browser {
     pub fn reset_filters(&mut self) {
@@ -445,6 +447,84 @@ impl Browser {
             let _ = tx.send((address, seven, ping));
         });
     }
+    pub fn cancel_pings(&mut self) {
+        self.pings = None;
+        self.ping_token = None;
+    }
+    pub fn ping_all(&mut self) -> usize {
+        self.cancel_pings();
+        let mut seen = BTreeSet::new();
+        let targets: Vec<(SocketAddr, bool)> = self
+            .entries
+            .iter()
+            .filter_map(|e| {
+                let target = (e.address, e.sixup);
+                seen.insert(target).then_some(target)
+            })
+            .collect();
+        let count = targets.len();
+        if count == 0 {
+            return 0;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pings = Some(rx);
+        let cap = if self.contact.port() == 0 { 8 } else { 1 };
+        let limit = self.pages.limit.max(1);
+        let workers = count.min(limit).min(cap);
+        let token = std::sync::Arc::new(());
+        self.ping_token = Some(token.clone());
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(targets.into_iter()));
+        for _ in 0..workers {
+            let token = std::sync::Arc::downgrade(&token);
+            let tx = tx.clone();
+            let pending = pending.clone();
+            let contact = self.contact.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if token.strong_count() == 0 {
+                        return;
+                    }
+                    let Some((address, seven)) = pending.lock().unwrap().next() else {
+                        break;
+                    };
+                    let ping = contact
+                        .query_server(address, seven)
+                        .map_or(Ping::Timeout, |(_, t)| Ping::Measured(t.as_millis()));
+                    if tx.send((address, seven, ping)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        count
+    }
+    fn poll_pings(&mut self) {
+        let Some(rx) = &self.pings else { return };
+        let mut results = Vec::new();
+        let mut disconnected = false;
+        loop {
+            match rx.try_recv() {
+                Ok(item) => results.push(item),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        if disconnected {
+            self.cancel_pings();
+        }
+        for (addr, seven, ping) in results {
+            if self
+                .entries
+                .iter()
+                .any(|e| e.address == addr && e.sixup == seven)
+            {
+                self.record_ping(addr, ping);
+            }
+        }
+    }
     pub fn refresh(&mut self) {
         if self.pending.is_some() {
             return;
@@ -461,6 +541,7 @@ impl Browser {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.cancel_probes();
+        self.cancel_pings();
         self.status = "Loading servers…".into();
         let lan = self.lan;
         let preferred = self.pages.master;
@@ -496,6 +577,7 @@ impl Browser {
             self.refresh();
         }
         self.poll_favorites();
+        self.poll_pings();
         if self.groups.poll() && !self.lan {
             self.groups.assign(&mut self.entries);
             self.search_preserving_selection();
@@ -860,6 +942,34 @@ mod tests {
         b.category = Filter::Available;
         b.search();
         assert_eq!(b.entries[b.filtered[0]].name, "Alpha");
+    }
+    #[test]
+    fn ping_all_deduplicates_and_poll_pings_records_results() -> Result<()> {
+        let mut empty = Browser::default();
+        assert_eq!(empty.ping_all(), 0);
+        assert!(empty.pings.is_none());
+        let mut b = Browser {
+            entries: parse(br#"{"servers":[
+                {"addresses":["tw-0.6+udp://127.0.0.1:8303"],"info":{"name":"A"}},
+                {"addresses":["tw-0.6+udp://127.0.0.1:8303"],"info":{"name":"A dup"}},
+                {"addresses":["tw-0.7+udp://127.0.0.1:8303"],"info":{"name":"A seven"}}
+            ]}"#)?,
+            ..Default::default()
+        };
+        assert_eq!(b.ping_all(), 2);
+        assert!(b.pings.is_some() && b.ping_token.is_some());
+        b.cancel_pings();
+        assert!(b.pings.is_none() && b.ping_token.is_none());
+        let (tx, rx) = mpsc::channel();
+        b.pings = Some(rx);
+        let addr: SocketAddr = "127.0.0.1:8303".parse()?;
+        tx.send((addr, false, Ping::Measured(19))).unwrap();
+        drop(tx);
+        b.poll();
+        assert!(b.pings.is_none());
+        assert!(matches!(b.entries[0].ping, Ping::Measured(19)));
+        assert!(matches!(b.entries[1].ping, Ping::Measured(19)));
+        Ok(())
     }
     #[test]
     #[ignore = "uses the official DDNet master list"]

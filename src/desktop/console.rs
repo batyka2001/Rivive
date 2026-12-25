@@ -41,9 +41,11 @@ pub(super) const COMMANDS: &[&str] = &[
     "status",
     "server_info",
     "dbg_graphs",
+    "dbg_lognetwork",
     "dbg_tuning",
     "net_stats",
     "ping",
+    "leak_ip_address_to_all_servers",
     "tune_dump",
     "save_stats",
     "screenshot",
@@ -60,6 +62,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "restart",
     "exit",
     "minimize",
+    "benchmark_quit",
     "connect",
     "reconnect",
     "cl_reconnect_timeout",
@@ -298,11 +301,19 @@ enum Prompt {
     Password,
     Remote,
 }
+struct Benchmark {
+    limit: f64,
+    elapsed: f64,
+    path: std::path::PathBuf,
+    frames: Vec<f32>,
+}
+
 #[derive(Default)]
 pub(super) struct Console {
     pub quit: bool,
     pub restart: bool,
     pub minimize: bool,
+    benchmark: Option<Benchmark>,
     prompt: Prompt,
     remote_status: String,
     lines: VecDeque<(String, Color)>,
@@ -776,6 +787,29 @@ impl Console {
 }
 
 impl App {
+    pub(super) fn step_benchmark(&mut self, dt: f32) {
+        let Some(bench) = &mut self.console.benchmark else {
+            return;
+        };
+        if dt.is_finite() && dt >= 0. {
+            bench.frames.push(dt * 1000.);
+            bench.elapsed += f64::from(dt);
+        }
+        if bench.elapsed < bench.limit {
+            return;
+        }
+        let bench = self.console.benchmark.take().unwrap();
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        for ms in &bench.frames {
+            let _ = writeln!(out, "{ms:.3}");
+        }
+        if let Err(e) = std::fs::write(&bench.path, out) {
+            self.console.error(format!("benchmark_quit: {e}"));
+        }
+        self.console.quit = true;
+    }
+
     fn toggle_console(&mut self, remote: bool, close: bool) {
         self.keys.console_open = !close;
         self.remote.open = remote && !close;
@@ -935,6 +969,35 @@ impl App {
                     self.console.restart = name == "restart";
                     self.console.quit = true;
                 }
+            }
+            "benchmark_quit" => {
+                let (secs, file) = split(arg);
+                let seconds: i32 = secs
+                    .parse()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .context("benchmark_quit <seconds> <file>")?;
+                let file = binds::unquote(file);
+                ensure!(
+                    !file.is_empty() && !file.chars().any(char::is_control),
+                    "benchmark_quit <seconds> <file>"
+                );
+                self.console.benchmark = Some(Benchmark {
+                    limit: f64::from(seconds),
+                    elapsed: 0.,
+                    path: std::path::PathBuf::from(file),
+                    frames: Vec::new(),
+                });
+                self.console
+                    .print(format!("benchmark_quit  {seconds} s  ->  {file}"));
+            }
+            "leak_ip_address_to_all_servers" => {
+                ensure!(arg.is_empty(), "usage: leak_ip_address_to_all_servers");
+                let count = self.browser.ping_all();
+                self.console.print(format!(
+                    "{}  {count}",
+                    tr("Pinging servers", "Опрос серверов")
+                ));
             }
             "add_favorite_community"
             | "remove_favorite_community"
@@ -1160,7 +1223,7 @@ impl App {
             {
                 self.console.print(self.hud.command(n, arg)?)
             }
-            "dbg_graphs" | "dbg_tuning" | "net_stats" | "ping" | "tune_dump" => {
+            "dbg_graphs" | "dbg_lognetwork" | "dbg_tuning" | "net_stats" | "ping" | "tune_dump" => {
                 self.diagnostic_command(&name, arg)?
             }
             "help" => {
@@ -2401,6 +2464,57 @@ mod tests {
             a.command(cmd)?;
             assert!(std::mem::take(&mut a.console.quit));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn benchmark_quit_validates_args_and_writes_frame_times() -> Result<()> {
+        let mut a = app();
+        for bad in [
+            "benchmark_quit",
+            "benchmark_quit 0 out.txt",
+            "benchmark_quit -1 out.txt",
+            "benchmark_quit abc out.txt",
+            "benchmark_quit 5",
+            "benchmark_quit 5 \"\"",
+            "benchmark_quit 5 bad\nname.txt",
+        ] {
+            assert!(a.command(bad).is_err(), "{bad}");
+        }
+        assert!(a.console.benchmark.is_none());
+        assert!(!a.console.quit);
+        let path = std::env::temp_dir().join(format!("rivive-bench-{}.txt", uuid::Uuid::new_v4()));
+        a.command(&format!("benchmark_quit 1 \"{}\"", path.display()))?;
+        assert!(a.console.benchmark.is_some());
+        assert!(!a.console.quit);
+        a.step_benchmark(0.4);
+        assert!(!a.console.quit);
+        a.step_benchmark(0.6);
+        assert!(a.console.quit);
+        assert!(a.console.benchmark.is_none());
+        let contents = std::fs::read_to_string(&path)?;
+        let _ = std::fs::remove_file(&path);
+        let lines: Vec<_> = contents.lines().collect();
+        assert_eq!(lines, ["400.000", "600.000"]);
+        Ok(())
+    }
+
+    #[test]
+    fn dbg_lognetwork_and_leak_ip_commands() -> Result<()> {
+        let mut a = app();
+        assert!(a.command("dbg_lognetwork 1").is_err());
+        assert!(a.command("leak_ip_address_to_all_servers 1").is_err());
+        a.command("leak_ip_address_to_all_servers")?;
+        a.command("dbg_lognetwork")?;
+        let (sent, recv) = a
+            .diagnostics
+            .network_log_paths()
+            .expect("network log enabled");
+        assert!(sent.is_file() && recv.is_file());
+        a.command("dbg_lognetwork")?;
+        assert!(a.diagnostics.network_log_paths().is_none());
+        let _ = std::fs::remove_file(sent);
+        let _ = std::fs::remove_file(recv);
         Ok(())
     }
     #[test]
