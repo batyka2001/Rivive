@@ -799,3 +799,23 @@ DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --bin
 DDNET_SERVER=/tmp/rivive-server/DDNet-Server cargo test --locked --release --test sixup -- --ignored --test-threads=1 --nocapture
 DDNET_DEMO_EXTRACT_CHAT=/tmp/rv-demo-tools/demo_extract_chat cargo test --locked --release --test demo7 -- --nocapture
 ```
+
+## Фаза 3 — редактор, звук карт и контрольные суммы протокола в 0.10.50
+
+- **Контрольные суммы протокола (20/20 системных расширений)** ([`extensions.rs`](../src/client/extensions.rs), [`client.rs`](../src/client.rs), [`PROTOCOL.md`](PROTOCOL.md)):
+  - Реализованы `NETMSG_CHECKSUM_REQUEST`, `NETMSG_CHECKSUM_RESPONSE` и `NETMSG_CHECKSUM_ERROR` с солью `salt@checksum.ddnet.tw` (`db877f2b-2ddb-3ba6-9f67-a6d169ec671d`), кодами ошибок `1..=5` и надёжным ответом (`vital`) по `SHA256(salt || req_uuid || start_be || end_be || bytes[start..end])` (по эталону `CClient::HandleChecksum` из DDNet `81a2cb137`).
+  - Добавлены юнит- и loopback-тесты для 0.6 и 0.7 (`checksum_hashes_salt_uuid_bounds_and_slice`, `checksum_error_codes_and_short_requests`, `checksum_requests_use_reliable_replies_and_ignore_demo_playback`).
+  - Ограничение: Rivive не имеет бинарной структуры C++ `CConfig`, поэтому диапазон байтов вычисляется по исполняемому файлу клиента (`current_exe`), а не по `m_Checksum.m_Data.m_Config`.
+- **Редактор и звук карт** ([`map/document/art.rs`](../src/map/document/art.rs), [`desktop/editor/art.rs`](../src/desktop/editor/art.rs), [`editor.rs`](../src/desktop/editor.rs), [`console.rs`](../src/desktop/console.rs), [`tests/maps.rs`](../tests/maps.rs)):
+  - Добавлен lossless DATA v4 API и перекодировщик `Document` для декоративных тайл-слоёв, слоёв квадов (152-байтный формат), внешних и встроенных изображений/звуковых дорожек, огибающих с ключевыми точками и касательными Безье, звуковых слоёв v10 с круглыми/прямоугольными источниками и параметров `tune`/`tune_zone` (при отсутствии правок сохранён прежний байт-в-байт путь).
+  - В `Editor` и консоль добавлены undo/redo-операции и команды `editor_add_tile_layer`, `editor_set_tile`, `editor_add_quad_layer`, `editor_add_quad`, `editor_add_image`, `editor_add_sound`, `editor_add_env`, `editor_add_env_point`, `editor_add_sound_layer`, `editor_add_sound_source`, `editor_tune_zone`, `editor_zone_list` без изменения существующей раскладки физики и `tests/editor_gui.sh`.
+  - Проверены сквозной roundtrip `art_resources_envelopes_sounds_and_zone_tuning_roundtrip` (`Document::open`, `Map::read`, `Datafile::sound_sources`, детерминированное повторное сохранение и `playtest()`), юнит-тесты `map::document::art` и `art_commands_undo_redo_interleaved_with_physics`.
+  - Ограничение: интерактивное визуальное редактирование квадов, огибающих и источников звука мышью поверх живого `Scene` в окне редактора остаётся в работе (сейчас управление идёт через `Document` API и консольные команды `editor_*`).
+
+```bash
+python3 tests/protocol_inventory.py --check
+cargo test --locked --test maps
+cargo test --locked --lib map::document::art
+cargo test --locked --lib client::extensions
+cargo test --locked --bin rivive desktop::editor
+```
